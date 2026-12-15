@@ -15,7 +15,8 @@ class BindingsTest {
     @Test
     fun flatSlabVolume() {
         val est = volumeBetween(List(100) { 0.02f }, List(100) { 0f }, 1e-4)
-        assertEquals(200e-6, est.volumeM3, 1e-12)
+        // Heights are f32: 0.02f is 0.0199999996, so allow single-precision rounding.
+        assertEquals(200e-6, est.volumeM3, 200e-6 * 1e-6)
         assertEquals(1.0, est.coverage, 0.0)
     }
 
