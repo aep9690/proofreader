@@ -12,7 +12,13 @@ val keystorePath: String? = System.getenv("PROOFREADER_KEYSTORE")
 
 android {
     namespace = "io.github.aep9690.proofreader"
-    compileSdk = 37
+    // Android 17 QPR2 (API 37.2): the Compose libraries need 37.1 or later to compile against.
+    compileSdk {
+        version =
+            release(37) {
+                minorApiLevel = 2
+            }
+    }
 
     defaultConfig {
         applicationId = "io.github.aep9690.proofreader"

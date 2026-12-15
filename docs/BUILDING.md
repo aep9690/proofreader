@@ -53,7 +53,7 @@ sudo apt install openjdk-21-jdk
 export ANDROID_HOME=~/Android/Sdk              # add to ~/.profile
 export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
 sdkmanager --licenses                          # read and accept the SDK licences
-sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" "ndk;30.0.16248370"
+sdkmanager "platform-tools" "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370"
 
 # Rust (rust/rust-toolchain.toml pins the exact version; rustup installs it on first use)
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh

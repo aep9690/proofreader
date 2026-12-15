@@ -4,6 +4,10 @@ updates:
   - package-ecosystem: gradle
     directory: /
     schedule: { interval: weekly }
+    ignore:
+      # Hold Kotlin at 2.4.x until CodeQL supports newer compilers (see libs.versions.toml).
+      - dependency-name: "org.jetbrains.kotlin*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
     groups:
       android:
         patterns: ["*"]

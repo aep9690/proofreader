@@ -20,7 +20,13 @@ val minSdkVersion = 35
 
 android {
     namespace = "io.github.aep9690.proofreader.core"
-    compileSdk = 37
+    // Android 17 QPR2 (API 37.2): the Compose libraries need 37.1 or later to compile against.
+    compileSdk {
+        version =
+            release(37) {
+                minorApiLevel = 2
+            }
+    }
     ndkVersion = "30.0.16248370"
     defaultConfig {
         minSdk = minSdkVersion

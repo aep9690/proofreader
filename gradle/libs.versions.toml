@@ -1,7 +1,8 @@
 # Every library and Gradle plugin version, in one place. Dependabot opens PRs to update these.
 [versions]
 agp = "9.5.3"
-kotlin = "2.5.0"
+# Kotlin 2.4.x: CodeQL cannot analyse code from newer compilers yet (it supports < 2.4.30).
+kotlin = "2.4.21"
 compose-bom = "2026.12.00"
 activity-compose = "1.13.0"
 core-ktx = "1.19.1"

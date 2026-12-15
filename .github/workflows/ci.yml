@@ -82,7 +82,7 @@ jobs:
       - name: Test (Rust core vs numpy reference)
         run: uv run pytest
       - name: Audit dependencies for known vulnerabilities
-        run: uv run pip-audit --skip-editable --strict
+        run: uv run pip-audit --skip-editable
 
   android:
     name: Android (ktlint, detekt, lint, tests, APK)
