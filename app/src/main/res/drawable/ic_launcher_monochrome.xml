@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed-icon layer: Android tints this one colour, so only shapes matter. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M22,51.6C22,43.2 30.28,33 45,33C59.72,33 68,43.2 68,51.6C68,62.4 62.48,63 45,63C27.52,63 22,62.4 22,51.6Z" />
+    <path
+        android:pathData="M14,47a31,31 0,1 0,62 0a31,31 0,1 0,-62 0"
+        android:strokeWidth="6"
+        android:strokeColor="#FFFFFF" />
+    <path
+        android:pathData="M68,70L86,88"
+        android:strokeWidth="9"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+</vector>

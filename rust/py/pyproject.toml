@@ -1,0 +1,23 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "proofreader-core"
+description = "Python bindings to Proofreader's Rust algorithms (the same code the phone runs)."
+requires-python = ">=3.12"
+license = "MIT"
+dynamic = ["version"]
+
+[tool.maturin]
+module-name = "proofreader_core"
+
+[tool.uv]
+# Rebuild the extension when any Rust source it depends on changes.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "src/**/*.rs" },
+    { file = "../core/src/**/*.rs" },
+    { file = "../Cargo.toml" },
+]

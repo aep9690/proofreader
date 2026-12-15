@@ -1,0 +1,13 @@
+# detekt: Kotlin static analysis (complexity, likely bugs, performance, style).
+# Starts from detekt's defaults (buildUponDefaultConfig); only differences are listed here.
+naming:
+  FunctionNaming:
+    # Compose functions are PascalCase.
+    ignoreAnnotated: ["Composable"]
+style:
+  MagicNumber:
+    ignorePropertyDeclaration: true
+    ignoreCompanionObjectPropertyDeclaration: true
+    ignoreAnnotated: ["Preview"]
+  UnusedPrivateFunction:
+    ignoreAnnotated: ["Preview"]

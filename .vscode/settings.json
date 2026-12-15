@@ -1,0 +1,21 @@
+{
+  "rust-analyzer.linkedProjects": ["rust/Cargo.toml"],
+  "rust-analyzer.check.command": "clippy",
+  "python.defaultInterpreterPath": "analysis/.venv/bin/python",
+  "python.analysis.extraPaths": ["analysis/src"],
+  "mypy-type-checker.cwd": "${workspaceFolder}/analysis",
+  "ruff.nativeServer": "on",
+  "[python]": {
+    "editor.defaultFormatter": "charliermarsh.ruff",
+    "editor.formatOnSave": true
+  },
+  "[rust]": {
+    "editor.defaultFormatter": "rust-lang.rust-analyzer",
+    "editor.formatOnSave": true
+  },
+  "files.exclude": {
+    "**/build": true,
+    "rust/target": true,
+    "**/.gradle": true
+  }
+}

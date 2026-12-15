@@ -1,0 +1,138 @@
+# Building and installing Proofreader
+
+You do not need Android Studio. Everything builds from the command line, and VSCode is the editor.
+CI (GitHub Actions) builds every push, so you can also just download the APK it produces.
+
+## How the pieces fit
+
+```
+rust/core      Algorithms (volume, later the growth-curve fit). Pure Rust, no platform code.
+rust/ffi       Thin wrapper that uniffi turns into a Kotlin API.        ──► Android app
+rust/py        Thin wrapper that PyO3 turns into a Python module.       ──► analysis/
+rustcore/      Gradle module: cross-compiles rust/ffi for the phone and generates the Kotlin bindings.
+app/           The Android app (Kotlin, Jetpack Compose).
+baselineprofile/  Cold-start benchmark and baseline-profile generator (runs on the phone).
+analysis/      Python package for offline experiments on recorded scans.
+```
+
+The same `rust/core` code is compiled three ways: for the phone's ARM CPU (into the APK), for
+your computer as a Python extension (for `analysis/`), and for your computer as a plain library
+(so Kotlin unit tests can call it without a phone). An algorithm you tune in a notebook is the one
+that ships.
+
+### What happens on `./gradlew :app:assembleDebug`
+
+1. **Gradle** reads `settings.gradle.kts` (the list of modules) and each module's `build.gradle.kts`.
+   Versions of every library and plugin live in `gradle/libs.versions.toml`.
+2. `:rustcore:cargoNdkBuild` runs **cargo-ndk**, which calls `cargo build --release` for each
+   Android CPU (`arm64-v8a` for the Pixel, `x86_64` for emulators) using the NDK's compilers.
+   Output: `libproofreader_ffi.so` per CPU.
+3. `:rustcore:uniffiBindgen` builds the same crate for your computer and runs **uniffi-bindgen**,
+   which reads the exported functions from the library and writes Kotlin source
+   (`rustcore/build/generated/uniffi/`). At runtime that Kotlin calls into the `.so` through **JNA**.
+4. The **Kotlin compiler** (with the Compose compiler plugin) compiles `app/` and the generated code.
+5. **D8** converts JVM bytecode to Android's DEX format. In release builds, **R8** first shrinks and
+   optimises it (rules in `app/proguard-rules.pro` and `rustcore/consumer-rules.pro`).
+6. The APK is zipped, aligned and signed: `app/build/outputs/apk/debug/app-debug.apk`.
+
+Gradle skips any step whose inputs have not changed, so a second build takes seconds.
+
+## One-time setup
+
+Versions below match CI. Newer patch versions are fine.
+
+### Ubuntu
+
+```sh
+# Java 21 (Gradle and the Android tools run on it)
+sudo apt install openjdk-21-jdk
+
+# Android command-line tools: download "Command line tools only" from
+# https://developer.android.com/studio#command-line-tools-only and unzip so that this path exists:
+#   ~/Android/Sdk/cmdline-tools/latest/bin/sdkmanager
+export ANDROID_HOME=~/Android/Sdk              # add to ~/.profile
+export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
+sdkmanager --licenses                          # read and accept the SDK licences
+sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" "ndk;30.0.16248370"
+
+# Rust (rust/rust-toolchain.toml pins the exact version; rustup installs it on first use)
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+cargo install --locked cargo-ndk cargo-deny
+
+# uv (Python project manager; installs Python itself as needed)
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+### Windows
+
+- Java 21: `winget install EclipseAdoptium.Temurin.21.JDK`
+- Android command-line tools: unzip to `%LOCALAPPDATA%\Android\Sdk\cmdline-tools\latest`, set
+  `ANDROID_HOME` to `%LOCALAPPDATA%\Android\Sdk`, then run the same `sdkmanager` commands.
+- Rust: `winget install Rustlang.Rustup`, then `cargo install --locked cargo-ndk cargo-deny`.
+- uv: `winget install astral-sh.uv`
+- Use `.\gradlew.bat` wherever this guide says `./gradlew`.
+
+### VSCode
+
+Open the repository folder; VSCode offers the recommended extensions (`.vscode/extensions.json`):
+rust-analyzer, Kotlin, Gradle, Python/Ruff/Mypy, TOML and GitHub Actions. Common commands are under
+**Terminal → Run Task** (`.vscode/tasks.json`).
+
+The Kotlin extension gives highlighting and basic navigation; it is weaker than Android Studio's.
+Compile errors from Gradle are the source of truth.
+
+### Fedora Silverblue / Bazzite note
+
+On image-based Fedora, `/home` is a symlink to `/var/home`. uniffi's code generator then computes a
+wrong relative path and fails with `couldn't read …askama.toml`. Fix: export
+`CARGO_HOME=/var/home/$USER/.cargo` (the real path) in your shell profile.
+
+## Build and install on the phone
+
+**Enable USB debugging (once):** Settings → About phone → tap *Build number* seven times →
+Settings → System → Developer options → *USB debugging* on. Plug in and accept the prompt on the
+phone. `adb devices` should list it. (Wireless debugging works too: Developer options → *Wireless
+debugging* → *Pair device with pairing code*, then `adb pair` and `adb connect`.)
+
+```sh
+./gradlew :app:installDebug      # build and install the debug build
+adb shell am start -n io.github.aep9690.proofreader/.MainActivity
+adb logcat --pid=$(adb shell pidof io.github.aep9690.proofreader)   # app logs
+```
+
+**From CI instead:** open the run under the repository's *Actions* tab, download the
+`proofreader-apk` artifact, unzip it, then `adb install -r app-release.apk` (or copy the APK to the
+phone and open it, allowing "install unknown apps" for your file manager).
+
+Debug and release builds have the same application ID, so only one can be installed at a time.
+Release builds are what you should use day to day: they are optimised by R8 and start faster.
+
+## Release signing key (once)
+
+Android refuses to install an update signed with a different key. CI therefore needs your own
+key as repository secrets; without them it still builds, but the release APK is unsigned and the
+debug APK is signed with a throw-away key that changes every run.
+
+```sh
+keytool -genkeypair -v -keystore proofreader-release.jks -alias proofreader \
+  -keyalg RSA -keysize 4096 -validity 36500
+# Store the keystore file and passwords somewhere safe (a password manager). Never commit them.
+base64 -w0 proofreader-release.jks | gh secret set PROOFREADER_KEYSTORE_BASE64
+gh secret set PROOFREADER_KEYSTORE_PASSWORD
+gh secret set PROOFREADER_KEY_ALIAS --body proofreader
+gh secret set PROOFREADER_KEY_PASSWORD
+```
+
+To sign locally, set `PROOFREADER_KEYSTORE` (path), `PROOFREADER_KEYSTORE_PASSWORD`,
+`PROOFREADER_KEY_ALIAS` and `PROOFREADER_KEY_PASSWORD` in your shell before running Gradle.
+
+## Python analysis environment
+
+```sh
+cd analysis
+uv sync                 # creates .venv, builds rust/py with maturin, installs numpy etc.
+uv run python           # >>> import proofreader_analysis
+uv run pytest
+```
+
+`uv sync` rebuilds the Rust extension whenever a file under `rust/core/src` or `rust/py/src` changes.

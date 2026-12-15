@@ -1,0 +1,387 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-14T00:00:00Z"
+ },
+ "title": "Proof tracker screens",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "1. Welcome, first launch",
+   "is_interactive": true
+  },
+  "settings.dc.html": {
+   "x": 470,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "2. Settings, first time",
+   "is_interactive": true
+  },
+  "ha-setup.dc.html": {
+   "x": 940,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "3. Home Assistant setup",
+   "is_interactive": true
+  },
+  "ha-sensor.dc.html": {
+   "x": 1410,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "4. Pick the sensor",
+   "is_interactive": true
+  },
+  "settings-connected.dc.html": {
+   "x": 1880,
+   "y": 0,
+   "w": 390,
+   "h": 844,
+   "title": "5. Settings, connected",
+   "is_interactive": true
+  },
+  "new-bake.dc.html": {
+   "x": 0,
+   "y": 964,
+   "w": 390,
+   "h": 844,
+   "title": "6. New Recipe",
+   "is_interactive": true
+  },
+  "vessel-scan.dc.html": {
+   "x": 470,
+   "y": 1928,
+   "w": 390,
+   "h": 844,
+   "title": "12. Scan empty container",
+   "is_interactive": true
+  },
+  "new-bake-ready.dc.html": {
+   "x": 1410,
+   "y": 1928,
+   "w": 390,
+   "h": 844,
+   "title": "14. New Recipe, container saved",
+   "is_interactive": true
+  },
+  "mesh.dc.html": {
+   "x": 1880,
+   "y": 1928,
+   "w": 390,
+   "h": 844,
+   "title": "15. Scan dough",
+   "is_interactive": true
+  },
+  "mesh-done.dc.html": {
+   "x": 2350,
+   "y": 1928,
+   "w": 390,
+   "h": 844,
+   "title": "16. Done (animated)",
+   "is_interactive": true
+  },
+  "temperature.dc.html": {
+   "x": 2820,
+   "y": 1928,
+   "w": 390,
+   "h": 844,
+   "title": "17. Temperature",
+   "is_interactive": true
+  },
+  "first-summary.dc.html": {
+   "x": 470,
+   "y": 2892,
+   "w": 390,
+   "h": 844,
+   "title": "19. First measurement: the estimate",
+   "is_interactive": true
+  },
+  "mesh-later.dc.html": {
+   "x": 1410,
+   "y": 2892,
+   "w": 390,
+   "h": 844,
+   "title": "21. 36 minutes later: scan again",
+   "is_interactive": true
+  },
+  "temperature-later.dc.html": {
+   "x": 1880,
+   "y": 2892,
+   "w": 390,
+   "h": 844,
+   "title": "22. Temperature again",
+   "is_interactive": true
+  },
+  "model.dc.html": {
+   "x": 0,
+   "y": 3856,
+   "w": 390,
+   "h": 844,
+   "title": "23. Later: fitted model",
+   "is_interactive": true
+  },
+  "mesh-problem.dc.html": {
+   "x": 0,
+   "y": 5000,
+   "w": 390,
+   "h": 844,
+   "title": "Capture: persistent problem",
+   "is_interactive": true
+  },
+  "history.dc.html": {
+   "x": 470,
+   "y": 5000,
+   "w": 390,
+   "h": 844,
+   "title": "Recipes (home)",
+   "is_interactive": true
+  },
+  "mono-light.dc.html": {
+   "x": 940,
+   "y": 5000,
+   "w": 390,
+   "h": 844,
+   "title": "Fitted model, light",
+   "is_interactive": true
+  },
+  "new-bake-sourdough.dc.html": {
+   "x": 1410,
+   "y": 5000,
+   "w": 390,
+   "h": 844,
+   "title": "New Recipe, sourdough",
+   "is_interactive": true
+  },
+  "temperature-sourdough.dc.html": {
+   "x": 1880,
+   "y": 5000,
+   "w": 390,
+   "h": 844,
+   "title": "Mixing time, sourdough",
+   "is_interactive": true
+  },
+  "ingredient-add.dc.html": {
+   "x": 940,
+   "y": 964,
+   "w": 390,
+   "h": 844,
+   "title": "8. Add an ingredient",
+   "is_interactive": true
+  },
+  "mixing.dc.html": {
+   "x": 0,
+   "y": 2892,
+   "w": 390,
+   "h": 844,
+   "title": "18. Mixing time, first time only",
+   "is_interactive": true
+  },
+  "ingredient-amount.dc.html": {
+   "x": 1880,
+   "y": 964,
+   "w": 390,
+   "h": 844,
+   "title": "10. Enter the weight",
+   "is_interactive": true
+  },
+  "new-bake-swipe.dc.html": {
+   "x": 0,
+   "y": 5964,
+   "w": 390,
+   "h": 844,
+   "title": "Swipe to remove",
+   "is_interactive": true
+  },
+  "first-summary-repeat.dc.html": {
+   "x": 470,
+   "y": 5964,
+   "w": 390,
+   "h": 844,
+   "title": "Estimate, repeat bake",
+   "is_interactive": true
+  },
+  "check-timer.dc.html": {
+   "x": 940,
+   "y": 5964,
+   "w": 390,
+   "h": 844,
+   "title": "Check timer",
+   "is_interactive": true
+  },
+  "recipe-menu.dc.html": {
+   "x": 470,
+   "y": 964,
+   "w": 390,
+   "h": 844,
+   "title": "7. Actions",
+   "is_interactive": true
+  },
+  "graph-menu.dc.html": {
+   "x": 940,
+   "y": 2892,
+   "w": 390,
+   "h": 844,
+   "title": "20. Bake actions",
+   "is_interactive": true
+  },
+  "first-summary-notimer.dc.html": {
+   "x": 1410,
+   "y": 5964,
+   "w": 390,
+   "h": 844,
+   "title": "Estimate, no timer set",
+   "is_interactive": true
+  },
+  "history-finished.dc.html": {
+   "x": 1880,
+   "y": 5964,
+   "w": 390,
+   "h": 844,
+   "title": "Recipes, bake finished",
+   "is_interactive": true
+  },
+  "history-swipe.dc.html": {
+   "x": 0,
+   "y": 6928,
+   "w": 390,
+   "h": 844,
+   "title": "Recipes, swipe to delete",
+   "is_interactive": true
+  },
+  "past-bakes.dc.html": {
+   "x": 470,
+   "y": 6928,
+   "w": 390,
+   "h": 844,
+   "title": "Past bakes",
+   "is_interactive": true
+  },
+  "ingredient-leaven.dc.html": {
+   "x": 1410,
+   "y": 964,
+   "w": 390,
+   "h": 844,
+   "title": "9. Pick the leaven",
+   "is_interactive": true
+  },
+  "container-pick.dc.html": {
+   "w": 390,
+   "h": 844,
+   "is_interactive": true,
+   "x": 0,
+   "y": 1928,
+   "title": "11. Pick the container"
+  },
+  "container-name.dc.html": {
+   "w": 390,
+   "h": 844,
+   "is_interactive": true,
+   "x": 940,
+   "y": 1928,
+   "title": "13. Name it, first scan only"
+  },
+  "name-icon.dc.html": {
+   "x": 940,
+   "y": 6928,
+   "w": 390,
+   "h": 844,
+   "title": "Name and icon options",
+   "is_interactive": true
+  },
+  "name-icon-2.dc.html": {
+   "x": 1410,
+   "y": 6928,
+   "w": 390,
+   "h": 844,
+   "title": "More name and icon options",
+   "is_interactive": true
+  },
+  "proofreader-icons.dc.html": {
+   "x": 1880,
+   "y": 6928,
+   "w": 390,
+   "h": 844,
+   "title": "Proofreader icon options",
+   "is_interactive": true
+  },
+  "proofreader-icons-2.dc.html": {
+   "x": 0,
+   "y": 7892,
+   "w": 390,
+   "h": 844,
+   "title": "Proofreader icons, round 2",
+   "is_interactive": true
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "settings.dc.html",
+  "ha-setup.dc.html",
+  "ha-sensor.dc.html",
+  "settings-connected.dc.html",
+  "new-bake.dc.html",
+  "recipe-menu.dc.html",
+  "ingredient-add.dc.html",
+  "ingredient-leaven.dc.html",
+  "ingredient-amount.dc.html",
+  "container-pick.dc.html",
+  "vessel-scan.dc.html",
+  "container-name.dc.html",
+  "new-bake-ready.dc.html",
+  "mesh.dc.html",
+  "mesh-done.dc.html",
+  "temperature.dc.html",
+  "mixing.dc.html",
+  "first-summary.dc.html",
+  "graph-menu.dc.html",
+  "mesh-later.dc.html",
+  "temperature-later.dc.html",
+  "model.dc.html",
+  "mesh-problem.dc.html",
+  "history.dc.html",
+  "mono-light.dc.html",
+  "new-bake-sourdough.dc.html",
+  "temperature-sourdough.dc.html",
+  "new-bake-swipe.dc.html",
+  "first-summary-repeat.dc.html",
+  "check-timer.dc.html",
+  "first-summary-notimer.dc.html",
+  "history-finished.dc.html",
+  "history-swipe.dc.html",
+  "past-bakes.dc.html",
+  "name-icon.dc.html",
+  "name-icon-2.dc.html",
+  "proofreader-icons.dc.html",
+  "proofreader-icons-2.dc.html"
+ ],
+ "notes": {
+  "flow": {
+   "kind": "title1",
+   "maxW": 2270,
+   "text": "First run, in order",
+   "w": 240,
+   "x": 0,
+   "y": -140
+  },
+  "more": {
+   "kind": "title1",
+   "maxW": 2270,
+   "text": "Other screens",
+   "w": 240,
+   "x": 0,
+   "y": 4888
+  }
+ },
+ "designSystems": [],
+ "attachments": {}
+}
