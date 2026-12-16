@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Android Lint configuration. Every suppression here needs a reason. -->
+<lint>
+    <!-- JNA's desktop AWT helpers reference java.awt; JNA never calls them on Android. -->
+    <issue id="InvalidPackage">
+        <ignore regexp="java\.awt.*Native\.AWT" />
+    </issue>
+    <!-- ChromeOS is not a target; the phone (arm64) and emulator (x86_64) ABIs are built. -->
+    <issue id="ChromeOsAbiSupport" severity="ignore" />
+</lint>

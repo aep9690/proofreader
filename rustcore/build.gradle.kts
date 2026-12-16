@@ -156,7 +156,7 @@ tasks.withType<Test>().configureEach {
 
 dependencies {
     // On Android, JNA comes as an AAR with its own native helper for each ABI.
-    api("net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
+    api(libs.jna) { artifact { type = "aar" } }
     // In JVM unit tests, the plain JAR has the helper for this computer.
     testImplementation(libs.jna)
     testImplementation(libs.junit)

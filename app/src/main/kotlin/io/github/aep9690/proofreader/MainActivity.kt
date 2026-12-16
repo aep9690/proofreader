@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun HomeScreen(
+internal fun HomeScreen(
     status: CoreStatus,
     modifier: Modifier = Modifier,
 ) {
