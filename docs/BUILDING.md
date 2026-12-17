@@ -41,6 +41,61 @@ Gradle skips any step whose inputs have not changed, so a second build takes sec
 
 Versions below match CI. Newer patch versions are fine.
 
+### Bazzite (and other Fedora Atomic systems)
+
+Bazzite's system image is read-only and has no `apt`. Rather than layering packages with
+`rpm-ostree` (which needs a reboot and complicates OS updates), install every tool under your home
+directory. Nothing below needs `sudo`.
+
+```sh
+# Java 21: Eclipse Temurin tarball (https://adoptium.net/temurin/releases/?version=21, Linux x64 JDK)
+mkdir -p ~/.local/share/jdk
+tar -xzf OpenJDK21U-jdk_x64_linux_hotspot_*.tar.gz -C ~/.local/share/jdk
+
+# Android command-line tools: download "Command line tools only" (Linux) from
+# https://developer.android.com/studio#command-line-tools-only, then:
+mkdir -p ~/Android/Sdk/cmdline-tools
+unzip commandlinetools-linux-*_latest.zip -d ~/Android/Sdk/cmdline-tools
+mv ~/Android/Sdk/cmdline-tools/cmdline-tools ~/Android/Sdk/cmdline-tools/latest
+
+# Rust, without letting the installer edit your shell files (you add PATH below)
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path
+
+# uv (installs to ~/.local/bin, already on PATH)
+curl -LsSf https://astral.sh/uv/install.sh | UV_NO_MODIFY_PATH=1 sh
+```
+
+Add to `~/.zshrc` (adjust the JDK folder name to the version you unpacked), then open a new terminal:
+
+```sh
+export JAVA_HOME=/var/home/$USER/.local/share/jdk/jdk-21.0.13.1+2
+export ANDROID_HOME=/var/home/$USER/Android/Sdk
+# Use the real path, not /home: on Atomic Fedora /home is a symlink to /var/home, and uniffi's
+# code generator then fails with "couldn't read …askama.toml".
+export CARGO_HOME=/var/home/$USER/.cargo
+export PATH=$JAVA_HOME/bin:$CARGO_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
+```
+
+Then, in the new terminal:
+
+```sh
+sdkmanager --licenses                          # read and accept the SDK licences
+sdkmanager "platform-tools" "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370"
+cargo install --locked cargo-ndk cargo-deny
+```
+
+Notes:
+
+- **`adb devices` says "no permissions":** the image has no udev rule for your phone. Use wireless
+  debugging (below), which needs no USB permissions, or install `android-udev-rules` with
+  `rpm-ostree install android-udev-rules` and reboot.
+- **An older `adb`:** if you already have one elsewhere (for example `~/Android/platform-tools`),
+  make sure the one from `$ANDROID_HOME/platform-tools` comes first on `PATH`, or remove the old
+  one. Two different adb versions keep killing each other's server.
+- **Alternative:** a Distrobox Ubuntu container (`distrobox create -i ubuntu:24.04`) lets you follow
+  the Ubuntu steps unchanged, at the cost of a second environment to keep track of. VSCode and the
+  phone connection are simpler on the host, so the home-directory install above is recommended.
+
 ### Ubuntu
 
 ```sh
@@ -80,12 +135,6 @@ rust-analyzer, Kotlin, Gradle, Python/Ruff/Mypy, TOML and GitHub Actions. Common
 
 The Kotlin extension gives highlighting and basic navigation; it is weaker than Android Studio's.
 Compile errors from Gradle are the source of truth.
-
-### Fedora Silverblue / Bazzite note
-
-On image-based Fedora, `/home` is a symlink to `/var/home`. uniffi's code generator then computes a
-wrong relative path and fails with `couldn't read …askama.toml`. Fix: export
-`CARGO_HOME=/var/home/$USER/.cargo` (the real path) in your shell profile.
 
 ## Build and install on the phone
 

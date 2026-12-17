@@ -13,7 +13,7 @@ Personal Android app (Kotlin) that measures bread dough rise with the phone's de
 
 - Ask clarifying questions before giving answers or making significant choices.
 - Technical depth is welcome: he is an electrical engineer focused on control theory (master's, 10+ years in industry). He is not an Android developer, so teach how things work and how to build and install them.
-- He develops on Windows and Ubuntu (also Bazzite) in VSCode, without Android Studio. Builds run on GitHub Actions; he sideloads the APK onto a Pixel 11 Pro.
+- He develops on Bazzite (Fedora Atomic: read-only OS image, no apt; install tools under home, not with rpm-ostree), and also on Windows and Ubuntu, in VSCode, without Android Studio. Builds run on GitHub Actions; he sideloads the APK onto a Pixel 11 Pro.
 - Requirements beyond the design: fast cold start, responsive UI, stable and robust.
 
 ## Repository layout
