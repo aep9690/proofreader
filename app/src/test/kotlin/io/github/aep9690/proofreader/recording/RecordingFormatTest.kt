@@ -7,44 +7,90 @@ import org.junit.Test
 import java.nio.ByteBuffer
 
 class RecordingFormatTest {
-    private fun frame() =
-        FrameRecord(
-            frameTimestampNs = 123,
-            depthTimestampNs = 120,
-            translation = floatArrayOf(0.1f, -0.2f, 1.5f),
-            rotation = floatArrayOf(0f, 0f, 0f, 1f),
-            focalLength = floatArrayOf(1000.5f, 1001f),
-            principalPoint = floatArrayOf(960f, 720.25f),
-            imageWidth = 1920,
-            imageHeight = 1440,
-            depth = ByteArray(0),
-            confidence = ByteArray(0),
-        )
+    private fun frame(
+        smooth: ByteArray? = null,
+        snapshot: Snapshot? = null,
+    ) = FrameRecord(
+        frameTimestampNs = 123,
+        depthTimestampNs = 120,
+        translation = floatArrayOf(0.1f, -0.2f, 1.5f),
+        rotation = floatArrayOf(0f, 0f, 0f, 1f),
+        image = Intrinsics(1000.5f, 1001f, 960f, 720.25f, 1920, 1440),
+        texture = Intrinsics(500f, 500f, 480f, 270f, 960, 540),
+        depth = ByteArray(0),
+        confidence = ByteArray(0),
+        smoothDepth = smooth,
+        smoothTimestampNs = 119,
+        snapshot = snapshot,
+    )
+
+    private val settings = SettingsMeta("automatic", "auto", null, smoothDepth = true)
 
     @Test
     fun csvRowMatchesHeaderColumns() {
         val row = RecordingFormat.csvRow(7, frame())
         assertEquals(RecordingFormat.FRAME_COLUMNS.size, row.trimEnd().split(',').size)
-        assertEquals("7,123,120,0.1,-0.2,1.5,0.0,0.0,0.0,1.0,1000.5,1001.0,960.0,720.25,1920,1440\n", row)
+        assertEquals(
+            "7,123,120,0,0.1,-0.2,1.5,0.0,0.0,0.0,1.0,1000.5,1001.0,960.0,720.25,1920,1440," +
+                "500.0,500.0,480.0,270.0,960,540,0\n",
+            row,
+        )
+    }
+
+    @Test
+    fun csvRowMarksSmoothDepthAndSnapshot() {
+        val row = RecordingFormat.csvRow(0, frame(ByteArray(2), Snapshot(emptyList(), 2, 2)))
+        assertTrue(row.startsWith("0,123,120,119,"))
+        assertTrue(row.endsWith(",1\n"))
     }
 
     @Test
     fun headerIsWhatThePythonLoaderExpects() {
         assertEquals(
-            "index,frame_timestamp_ns,depth_timestamp_ns,tx,ty,tz,qx,qy,qz,qw,fx,fy,cx,cy,image_width,image_height\n",
+            "index,frame_timestamp_ns,depth_timestamp_ns,smooth_timestamp_ns,tx,ty,tz,qx,qy,qz,qw," +
+                "fx,fy,cx,cy,image_width,image_height,tex_fx,tex_fy,tex_cx,tex_cy,tex_width,tex_height," +
+                "snapshot\n",
             RecordingFormat.CSV_HEADER,
         )
     }
 
     @Test
-    fun metaJsonHasVersionAndNullsWhileRecording() {
+    fun metaJsonHasVersionSettingsAndNullsWhileRecording() {
+        val camera = CameraInfo(640, 480, 1920, 1080, 30, 30, depthSensor = false)
         val json =
             RecordingFormat.metaJson(
-                RecordingMeta("0.1.5", "Pixel \"11\" Pro", "2026-12-17T07:00:00Z", 256, 192),
+                RecordingMeta(
+                    "0.1.5",
+                    "Pixel \"11\" Pro",
+                    "2026-12-17T07:00:00Z",
+                    "box, 40 cm",
+                    settings.copy(camera = camera),
+                    160,
+                    90,
+                ),
             )
-        assertTrue(json.contains("\"format_version\": 1,"))
+        assertTrue(json.contains(""""format_version": 2,"""))
         assertTrue(json.contains(""""device": "Pixel \"11\" Pro","""))
-        assertTrue(json.contains("\"frame_count\": null,"))
+        assertTrue(json.contains(""""notes": "box, 40 cm","""))
+        assertTrue(json.contains(""""depth_mode": "automatic","""))
+        assertTrue(json.contains(""""texture_width": 1920,"""))
+        assertTrue(json.contains(""""depth_sensor": false}"""))
+        assertTrue(json.contains(""""smooth_depth": true,"""))
+        assertTrue(json.contains(""""frame_count": null,"""))
+        assertTrue(json.endsWith(""""dropped_frames": null""" + "\n}\n"))
+    }
+
+    @Test
+    fun cameraLabelIsReadable() {
+        assertEquals(
+            "640×480 · tex 1920×1080 · 30 fps",
+            CameraInfo(640, 480, 1920, 1080, 30, 30, depthSensor = false).label,
+        )
+    }
+
+    @Test
+    fun snapshotNamesSortByIndex() {
+        assertEquals("snap-000042.jpg", RecordingFormat.snapshotName(42))
     }
 
     @Test
@@ -72,5 +118,22 @@ class RecordingFormatTest {
         val buf = ByteBuffer.wrap(byteArrayOf(1, 2, 3, 4))
         RecordingFormat.packPlane(buf, rowStride = 2, width = 2, height = 2, bytesPerPixel = 1)
         assertEquals(0, buf.position())
+    }
+
+    @Test
+    fun yuvToNv21HandlesPaddedRowsAndInterleavedChroma() {
+        // 4x2 image. Y rows padded to 6 bytes. U and V share one interleaved buffer
+        // (pixel stride 2), as on most phones: U at even offsets, V at odd ones.
+        val y = byteArrayOf(1, 2, 3, 4, 0, 0, 5, 6, 7, 8, 0, 0)
+        val uv = ByteBuffer.wrap(byteArrayOf(10, 20, 11, 21))
+        val nv21 =
+            RecordingFormat.yuvToNv21(
+                RecordingFormat.Plane(ByteBuffer.wrap(y), rowStride = 6, pixelStride = 1),
+                RecordingFormat.Plane(uv, rowStride = 4, pixelStride = 2),
+                RecordingFormat.Plane(ByteBuffer.wrap(byteArrayOf(20, 11, 21)), rowStride = 4, pixelStride = 2),
+                width = 4,
+                height = 2,
+            )
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 20, 10, 21, 11), nv21)
     }
 }

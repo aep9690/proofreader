@@ -1,18 +1,23 @@
 package io.github.aep9690.proofreader.ar
 
+import android.media.Image
 import android.opengl.GLES11Ext
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import androidx.tracing.trace
+import com.google.ar.core.CameraIntrinsics
 import com.google.ar.core.Coordinates2d
 import com.google.ar.core.Frame
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.CameraNotAvailableException
 import com.google.ar.core.exceptions.NotYetAvailableException
+import com.google.ar.core.exceptions.ResourceExhaustedException
 import io.github.aep9690.proofreader.recording.FrameRecord
+import io.github.aep9690.proofreader.recording.Intrinsics
 import io.github.aep9690.proofreader.recording.RecordingFormat
 import io.github.aep9690.proofreader.recording.RecordingWriter
+import io.github.aep9690.proofreader.recording.Snapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.nio.ByteBuffer
@@ -48,6 +53,9 @@ class DepthRenderer(
 
     @Volatile var showDepth: Boolean = true
 
+    /** Set after the session's camera configuration changed: rebinds the texture and geometry. */
+    @Volatile var rebind: Boolean = false
+
     private val statusFlow = MutableStateFlow(ArStatus())
     val status: StateFlow<ArStatus> = statusFlow
 
@@ -60,6 +68,7 @@ class DepthRenderer(
     private var viewportHeight = 0
     private var lastDepthTimestamp = -1L
     private var lastStatusNs = 0L
+    private var lastSnapshotNs = 0L
     private var depthUpload: ByteBuffer = ByteBuffer.allocateDirect(0)
     private var confUpload: ByteBuffer = ByteBuffer.allocateDirect(0)
 
@@ -98,7 +107,9 @@ class DepthRenderer(
     override fun onDrawFrame(gl: GL10?) {
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
         val session = session ?: return
-        if (textureBoundToSession !== session) {
+        val rebound = textureBoundToSession !== session || rebind
+        if (rebound) {
+            rebind = false
             session.setCameraTextureName(cameraTexture)
             session.setDisplayGeometry(displayRotation(), viewportWidth, viewportHeight)
             textureBoundToSession = session
@@ -110,7 +121,7 @@ class DepthRenderer(
                 statusFlow.value = statusFlow.value.copy(error = "Camera not available: ${e.message}")
                 return
             }
-        if (frame.hasDisplayGeometryChanged() || frame.timestamp == 0L) {
+        if (rebound || frame.hasDisplayGeometryChanged() || frame.timestamp == 0L) {
             updateTexCoords(frame)
         }
         val depth = trace("Proofreader.depth") { acquireDepth(frame) }
@@ -162,22 +173,62 @@ class DepthRenderer(
         val camera = frame.camera
         if (camera.trackingState != TrackingState.TRACKING) return
         val pose = camera.pose
-        val intrinsics = camera.imageIntrinsics
-        val dims = intrinsics.imageDimensions
+        val smooth =
+            if (writer.wantsSmoothDepth) {
+                trace(
+                    "Proofreader.smoothDepth",
+                ) { smoothDepth(frame, depth) }
+            } else {
+                null
+            }
         writer.offer(
             FrameRecord(
                 frameTimestampNs = frame.timestamp,
                 depthTimestampNs = depth.timestampNs,
                 translation = pose.translation,
                 rotation = pose.rotationQuaternion,
-                focalLength = intrinsics.focalLength,
-                principalPoint = intrinsics.principalPoint,
-                imageWidth = dims[0],
-                imageHeight = dims[1],
+                image = intrinsics(camera.imageIntrinsics),
+                texture = intrinsics(camera.textureIntrinsics),
                 depth = depth.depth,
                 confidence = depth.confidence,
+                smoothDepth = smooth?.second,
+                smoothTimestampNs = smooth?.first ?: 0L,
+                snapshot = trace("Proofreader.snapshot") { snapshotIfDue(frame) },
             ),
         )
+    }
+
+    /** ARCore's smoothed depth for this frame, if it matches the raw depth's size. */
+    private fun smoothDepth(
+        frame: Frame,
+        raw: Depth,
+    ): Pair<Long, ByteArray>? =
+        try {
+            frame.acquireDepthImage16Bits().use { d ->
+                if (d.width != raw.width || d.height != raw.height) return null
+                val p = d.planes[0]
+                d.timestamp to RecordingFormat.packPlane(p.buffer, p.rowStride, d.width, d.height, DEPTH_BYTES)
+            }
+        } catch (_: NotYetAvailableException) {
+            null
+        }
+
+    /**
+     * A copy of the CPU camera image, at most once per [RecordingFormat.SNAPSHOT_INTERVAL_MS].
+     * Only bulk copies here; the writer thread converts and compresses it.
+     */
+    private fun snapshotIfDue(frame: Frame): Snapshot? {
+        if (frame.timestamp - lastSnapshotNs < RecordingFormat.SNAPSHOT_INTERVAL_MS * NS_PER_MS) return null
+        return try {
+            frame.acquireCameraImage().use { image ->
+                lastSnapshotNs = frame.timestamp
+                Snapshot(image.planes.map(::copyPlane), image.width, image.height)
+            }
+        } catch (_: NotYetAvailableException) {
+            null
+        } catch (_: ResourceExhaustedException) {
+            null
+        }
     }
 
     private fun upload(depth: Depth) {
@@ -276,6 +327,7 @@ class DepthRenderer(
 
     private companion object {
         const val STATUS_INTERVAL_NS = 200_000_000L
+        const val NS_PER_MS = 1_000_000L
         const val TEXTURE_COUNT = 3 // camera, depth, confidence
         const val DEPTH_BYTES = 2 // uint16 millimetres
         const val CONFIDENCE_BYTES = 1
@@ -291,6 +343,21 @@ class DepthRenderer(
             GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
             GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_MIN_FILTER, filter)
             GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_MAG_FILTER, filter)
+        }
+
+        fun intrinsics(k: CameraIntrinsics): Intrinsics {
+            val f = k.focalLength
+            val c = k.principalPoint
+            val size = k.imageDimensions
+            return Intrinsics(f[0], f[1], c[0], c[1], size[0], size[1])
+        }
+
+        fun copyPlane(p: Image.Plane): RecordingFormat.Plane {
+            val src = p.buffer.duplicate()
+            val copy = ByteBuffer.allocate(src.remaining())
+            copy.put(src)
+            copy.flip()
+            return RecordingFormat.Plane(copy, p.rowStride, p.pixelStride)
         }
 
         fun floatBuffer(values: FloatArray): FloatBuffer =
