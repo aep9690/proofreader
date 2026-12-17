@@ -1,0 +1,427 @@
+package io.github.aep9690.proofreader.ui
+
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.opengl.GLSurfaceView
+import android.os.Build
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.aep9690.proofreader.BuildConfig
+import io.github.aep9690.proofreader.CoreStatus
+import io.github.aep9690.proofreader.ProofreaderApp
+import io.github.aep9690.proofreader.ar.ArController
+import io.github.aep9690.proofreader.ar.ArStatus
+import io.github.aep9690.proofreader.ar.DepthRenderer
+import io.github.aep9690.proofreader.recording.RecordingMeta
+import io.github.aep9690.proofreader.recording.RecordingSummary
+import io.github.aep9690.proofreader.recording.RecordingWriter
+import io.github.aep9690.proofreader.recording.Recordings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val Black = Color(0xFF000000)
+private val White = Color(0xFFFFFFFF)
+private val Accent = Color(0xFFFF5A1F)
+private val Secondary = Color(0xFFA3A3A3)
+private val Divider = Color(0xFF3A3A3A)
+private val OverlayScrim = Color(0x99000000)
+
+/**
+ * Feasibility-spike screen: live camera with raw depth overlaid, Record/Stop, and the list
+ * of saved recordings (pull them with `adb pull /sdcard/Download/Proofreader`).
+ */
+@Composable
+fun SpikeScreen(
+    core: CoreStatus,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var hasCamera by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasCamera = it }
+    LaunchedEffect(Unit) { if (!hasCamera) askCamera.launch(Manifest.permission.CAMERA) }
+
+    Column(
+        modifier
+            .fillMaxSize()
+            .background(Black)
+            .safeDrawingPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            BasicText("Proofreader", style = TextStyle(color = White, fontSize = 24.sp))
+            Spacer(Modifier.padding(start = 12.dp))
+            BasicText(coreLabel(core), style = TextStyle(color = Secondary, fontSize = 12.sp))
+        }
+        Spacer(Modifier.height(12.dp))
+        if (hasCamera) {
+            DepthCapture(Modifier.fillMaxWidth())
+        } else {
+            BasicText(
+                "Proofreader needs the camera to measure dough. Tap to allow.",
+                Modifier
+                    .padding(vertical = 24.dp)
+                    .clickable(role = Role.Button) { askCamera.launch(Manifest.permission.CAMERA) },
+                style = TextStyle(color = Accent, fontSize = 16.sp),
+            )
+        }
+    }
+}
+
+private fun coreLabel(core: CoreStatus): String =
+    when (core) {
+        CoreStatus.Loading -> "core loading…"
+        is CoreStatus.Ready -> "core ${core.version} · app ${BuildConfig.VERSION_NAME}"
+        is CoreStatus.Failed -> "core failed: ${core.message}"
+    }
+
+/**
+ * Recording state and actions for [DepthCapture]. Plain class (not a composable) so the
+ * start/stop logic is in one place; Compose observes its `mutableStateOf` fields.
+ */
+private class Capture(
+    private val activity: Activity,
+    private val uiScope: CoroutineScope,
+) {
+    private val appScope = (activity.application as ProofreaderApp).appScope
+    val controller = ArController(activity)
+    val renderer = DepthRenderer { activity.display.rotation }
+    private val recordings = Recordings(activity.contentResolver)
+
+    var problem by mutableStateOf<String?>(null)
+    var recording by mutableStateOf(false)
+        private set
+    var showDepth by mutableStateOf(true)
+        private set
+    var saved by mutableStateOf(emptyList<RecordingSummary>())
+        private set
+
+    fun refresh() {
+        uiScope.launch { saved = withContext(Dispatchers.IO) { recordings.list() } }
+    }
+
+    fun toggleDepth() {
+        showDepth = !showDepth
+        renderer.showDepth = showDepth
+    }
+
+    fun start(status: ArStatus) {
+        if (recording) return
+        recording = true
+        val meta =
+            RecordingMeta(
+                appVersion = BuildConfig.VERSION_NAME,
+                device = "${Build.MANUFACTURER} ${Build.MODEL}",
+                startedAt = Instant.now().toString(),
+                depthWidth = status.depthWidth,
+                depthHeight = status.depthHeight,
+            )
+        val name = "rec-" + LocalDateTime.now().format(NAME_FORMAT)
+        appScope.launch {
+            // Creating MediaStore entries is disk I/O: keep it off the main thread.
+            val writer =
+                withContext(Dispatchers.IO) { RecordingWriter.start(activity.contentResolver, name, meta, appScope) }
+            withContext(Dispatchers.Main) {
+                if (recording) {
+                    renderer.writer = writer
+                } else {
+                    // Stopped while the files were being created: close them straight away.
+                    appScope.launch { finish(writer) }
+                }
+            }
+        }
+    }
+
+    fun stop() {
+        recording = false
+        val writer = renderer.writer ?: return
+        renderer.writer = null
+        // App scope: the files are closed even if this screen is gone by then.
+        appScope.launch { finish(writer) }
+    }
+
+    fun delete(r: RecordingSummary) {
+        uiScope.launch {
+            withContext(Dispatchers.IO) { recordings.delete(r) }
+            refresh()
+        }
+    }
+
+    private suspend fun finish(writer: RecordingWriter) {
+        writer.finish()
+        withContext(Dispatchers.Main) { refresh() }
+    }
+
+    companion object {
+        val NAME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT)
+    }
+}
+
+@Composable
+private fun DepthCapture(modifier: Modifier = Modifier) {
+    val activity = LocalActivity.current ?: return
+    val uiScope = rememberCoroutineScope()
+    val capture = remember { Capture(activity, uiScope) }
+    val glView = remember { newGlView(activity, capture.renderer) }
+    val status by capture.renderer.status.collectAsStateWithLifecycle()
+
+    LifecycleEffects(
+        onResume = {
+            capture.problem =
+                when (val outcome = capture.controller.resume()) {
+                    is ArController.Outcome.Ready -> {
+                        capture.renderer.session = outcome.session
+                        glView.onResume()
+                        null
+                    }
+
+                    is ArController.Outcome.Problem -> {
+                        outcome.message
+                    }
+                }
+            capture.refresh()
+        },
+        onPause = {
+            capture.stop()
+            glView.onPause() // waits for the GL thread, so the session is no longer in use
+            capture.controller.pause()
+        },
+        onDispose = {
+            capture.renderer.session = null
+            capture.controller.close()
+        },
+    )
+
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(CAMERA_ASPECT)
+                .border(1.dp, if (capture.recording) Accent else Divider),
+        ) {
+            AndroidView(factory = { glView }, modifier = Modifier.fillMaxSize())
+            StatusOverlay(status, capture.problem, Modifier.padding(8.dp))
+        }
+        Controls(capture, status)
+        RecordingList(capture.saved, onDelete = capture::delete)
+    }
+}
+
+@Composable
+private fun Controls(
+    capture: Capture,
+    status: ArStatus,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        PillButton(
+            text = if (capture.recording) "Stop" else "Record",
+            enabled = capture.recording || (status.hasDepth && capture.problem == null),
+            filled = true,
+            onClick = { if (capture.recording) capture.stop() else capture.start(status) },
+            modifier = Modifier.weight(1f),
+        )
+        PillButton(
+            text = if (capture.showDepth) "Hide depth" else "Show depth",
+            enabled = true,
+            filled = false,
+            onClick = capture::toggleDepth,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/** Portrait camera image (4:3 sensor, rotated). */
+private const val CAMERA_ASPECT = 3f / 4f
+private const val GLES_VERSION = 3
+private const val COLOR_BITS = 8
+private const val DEPTH_BITS = 16
+
+private fun newGlView(
+    activity: Activity,
+    renderer: DepthRenderer,
+): GLSurfaceView =
+    GLSurfaceView(activity).apply {
+        preserveEGLContextOnPause = true
+        setEGLContextClientVersion(GLES_VERSION)
+        setEGLConfigChooser(COLOR_BITS, COLOR_BITS, COLOR_BITS, COLOR_BITS, DEPTH_BITS, 0)
+        setRenderer(renderer)
+        renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        setWillNotDraw(false)
+    }
+
+@Composable
+private fun LifecycleEffects(
+    onResume: () -> Unit,
+    onPause: () -> Unit,
+    onDispose: () -> Unit,
+) {
+    val owner = LocalLifecycleOwner.current
+    // Always call the latest lambdas without re-registering the observer.
+    val resume by rememberUpdatedState(onResume)
+    val pause by rememberUpdatedState(onPause)
+    val dispose by rememberUpdatedState(onDispose)
+    DisposableEffect(owner) {
+        val observer =
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> resume()
+                    Lifecycle.Event.ON_PAUSE -> pause()
+                    else -> Unit
+                }
+            }
+        owner.lifecycle.addObserver(observer)
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            dispose()
+        }
+    }
+}
+
+@Composable
+private fun StatusOverlay(
+    status: ArStatus,
+    problem: String?,
+    modifier: Modifier = Modifier,
+) {
+    val lines =
+        buildList {
+            problem?.let { add(it) }
+            status.error?.let { add(it) }
+            add(status.tracking)
+            add(
+                if (status.hasDepth) {
+                    "Depth ${status.depthWidth}×${status.depthHeight}"
+                } else {
+                    "Waiting for depth… move slowly"
+                },
+            )
+            if (status.framesWritten > 0 || status.framesDropped > 0) {
+                add("Recorded ${status.framesWritten} frames, dropped ${status.framesDropped}")
+            }
+        }
+    Column(
+        modifier
+            .background(OverlayScrim)
+            .padding(6.dp),
+    ) {
+        lines.forEach { BasicText(it, style = TextStyle(color = White, fontSize = 12.sp)) }
+    }
+}
+
+@Composable
+private fun PillButton(
+    text: String,
+    enabled: Boolean,
+    filled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val color = if (enabled) Accent else Divider
+    Box(
+        modifier
+            .height(52.dp)
+            .background(if (filled) color else Black)
+            .border(1.dp, color)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(text, style = TextStyle(color = if (filled) Black else color, fontSize = 18.sp))
+    }
+}
+
+@Composable
+private fun RecordingList(
+    items: List<RecordingSummary>,
+    onDelete: (RecordingSummary) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var confirming by remember { mutableStateOf<String?>(null) }
+    LazyColumn(modifier) {
+        if (items.isEmpty()) {
+            item {
+                BasicText("No recordings yet.", style = TextStyle(color = Secondary, fontSize = 14.sp))
+            }
+        }
+        items(items, key = { it.name }) { r ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicText(
+                    "${r.name}  ${"%.1f".format(Locale.ROOT, r.bytes / BYTES_PER_MB)} MB",
+                    Modifier.weight(1f),
+                    style = TextStyle(color = White, fontSize = 14.sp),
+                )
+                val asking = confirming == r.name
+                BasicText(
+                    if (asking) "Tap again to delete" else "Delete",
+                    Modifier.clickable(role = Role.Button) {
+                        if (asking) {
+                            confirming = null
+                            onDelete(r)
+                        } else {
+                            confirming = r.name
+                        }
+                    },
+                    style = TextStyle(color = if (asking) Accent else Secondary, fontSize = 14.sp),
+                )
+            }
+        }
+    }
+}
+
+private const val BYTES_PER_MB = 1_000_000.0

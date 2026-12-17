@@ -16,6 +16,7 @@ at your target rise. Personal project, sideloaded onto a Pixel; not on the Play 
 - [Building and installing](docs/BUILDING.md)
 - [Checks and tools](docs/TOOLING.md)
 - [Performance and robustness](docs/PERFORMANCE.md)
+- [Feasibility spike: recording and analysing depth](docs/SPIKE.md)
 
-Status: project scaffolding and CI. Next: the depth-camera feasibility spike (see the end of
-`design/DESIGN.md`).
+Status: feasibility spike. The app records raw depth for offline analysis
+([docs/SPIKE.md](docs/SPIKE.md)).

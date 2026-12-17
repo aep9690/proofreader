@@ -28,6 +28,20 @@ pub enum MeasureError {
     /// No cell had valid depth in both scans.
     #[error("no cell has valid depth in both scans")]
     NoValidCells,
+    /// An image is not a whole number of rows, or images differ in size.
+    #[error("invalid image shape: {len} pixels, width {width}")]
+    InvalidImageShape {
+        /// Pixels in the buffer.
+        len: u64,
+        /// Row width.
+        width: u64,
+    },
+    /// Camera intrinsics are invalid.
+    #[error("invalid camera intrinsics")]
+    InvalidIntrinsics,
+    /// Camera pose is invalid.
+    #[error("invalid camera pose")]
+    InvalidPose,
     /// A volume was not finite and positive.
     #[error("invalid volume {volume}")]
     InvalidVolume {
@@ -47,6 +61,12 @@ impl From<proofreader_core::CoreError> for MeasureError {
             E::InvalidCellArea(area) => Self::InvalidCellArea { area },
             E::NoValidCells => Self::NoValidCells,
             E::InvalidVolume(volume) => Self::InvalidVolume { volume },
+            E::InvalidImageShape { len, width } => Self::InvalidImageShape {
+                len: len as u64,
+                width: width as u64,
+            },
+            E::InvalidIntrinsics => Self::InvalidIntrinsics,
+            E::InvalidPose => Self::InvalidPose,
         }
     }
 }

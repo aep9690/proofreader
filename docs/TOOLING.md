@@ -28,7 +28,7 @@ becomes a Kotlin/Python exception instead of killing the app; line tables kept f
 | Android Lint | Android-specific correctness, performance, security, accessibility, API-level misuse. All checks on, warnings are errors | `./gradlew :app:lint` → `app/build/reports/lint-results-debug.html` |
 | Kotlin compiler | `allWarningsAsErrors = true` in `app/build.gradle.kts` (generated bindings live in `:rustcore`, which is exempt) | any build |
 | JUnit (JVM) | `:rustcore` tests call the real Rust library through the generated Kotlin bindings, on your computer | `./gradlew :rustcore:testDebugUnitTest :app:testDebugUnitTest` |
-| StrictMode | Debug builds crash on disk/network access from the UI thread and log leaked resources | automatic in debug builds |
+| StrictMode | Debug builds flash red and log on disk/network access from the UI thread, and log leaked resources | automatic in debug builds |
 | Dokka | API documentation from KDoc comments | `./gradlew :app:dokkaGenerate` → `app/build/dokka/html` |
 
 ## Python (`analysis/`)

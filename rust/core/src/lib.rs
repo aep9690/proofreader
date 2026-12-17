@@ -10,9 +10,11 @@
 #![forbid(unsafe_code)]
 
 mod error;
+mod geometry;
 mod volume;
 
 pub use error::CoreError;
+pub use geometry::{Intrinsics, Pose, depth_to_world_points};
 pub use volume::{VolumeEstimate, percent_rise, volume_between};
 
 /// Version of this crate, so the app and the analysis tools can report which

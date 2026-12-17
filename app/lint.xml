@@ -7,4 +7,7 @@
     </issue>
     <!-- ChromeOS is not a target; the phone (arm64) and emulator (x86_64) ABIs are built. -->
     <issue id="ChromeOsAbiSupport" severity="ignore" />
+    <!-- Same reason: ARCore is required on purpose; ChromeOS devices without it are not targets. -->
+    <issue id="UnsupportedChromeOsHardware" severity="ignore" />
+    <issue id="PermissionImpliesUnsupportedChromeOsHardware" severity="ignore" />
 </lint>

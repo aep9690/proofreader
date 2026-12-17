@@ -3,3 +3,5 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
+# Proper nouns that are not code, for the doc_markdown lint ("..": keep clippy's defaults).
+doc-valid-idents = ["ARCore", "OpenGL", ".."]

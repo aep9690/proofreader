@@ -37,6 +37,8 @@ indexing_slicing = "warn"
 cast_possible_truncation = "warn"
 float_cmp = "warn"
 dbg_macro = "warn"
+# Numerical code names things x, y, z, w, u, v like the maths it implements.
+many_single_char_names = "allow"
 todo = "warn"
 print_stdout = "warn"
 

@@ -7,6 +7,7 @@ use core_algos::CoreError;
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::types::PyBytes;
 
 #[allow(clippy::needless_pass_by_value)] // used as `map_err(to_py_err)`
 fn to_py_err(e: CoreError) -> PyErr {
@@ -64,6 +65,61 @@ fn percent_rise(initial_m3: f64, volume_m3: f64) -> PyResult<f64> {
     core_algos::percent_rise(initial_m3, volume_m3).map_err(to_py_err)
 }
 
+/// Back-projects a depth image (uint16 mm) to world points; returns packed float32 x, y, z.
+///
+/// `intrinsics` is `(fx, fy, cx, cy)` at the depth image's resolution; `pose` is
+/// `(tx, ty, tz, qx, qy, qz, qw)`, ARCore's camera-to-world pose.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn depth_to_world_points<'py>(
+    py: Python<'py>,
+    depth_mm: &Bound<'py, PyAny>,
+    confidence: &Bound<'py, PyAny>,
+    width: usize,
+    intrinsics: (f32, f32, f32, f32),
+    pose: (f32, f32, f32, f32, f32, f32, f32),
+    min_confidence: u8,
+    max_depth_m: f32,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let depth = PyBuffer::<u16>::get(depth_mm)?.to_vec(py)?;
+    let conf = PyBuffer::<u8>::get(confidence)?.to_vec(py)?;
+    let (fx, fy, cx, cy) = intrinsics;
+    let (tx, ty, tz, qx, qy, qz, qw) = pose;
+    let points = core_algos::depth_to_world_points(
+        &depth,
+        &conf,
+        width,
+        &core_algos::Intrinsics { fx, fy, cx, cy },
+        &core_algos::Pose {
+            translation: [tx, ty, tz],
+            rotation: [qx, qy, qz, qw],
+        },
+        min_confidence,
+        max_depth_m,
+    )
+    .map_err(to_py_err)?;
+    let bytes: Vec<u8> = points
+        .iter()
+        .flatten()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    Ok(PyBytes::new(py, &bytes))
+}
+
+/// Rescales `(fx, fy, cx, cy)` from image size `from_size` to `to_size` (each `(width, height)`).
+#[pyfunction]
+fn scale_intrinsics(
+    intrinsics: (f32, f32, f32, f32),
+    from_size: (u32, u32),
+    to_size: (u32, u32),
+) -> PyResult<(f32, f32, f32, f32)> {
+    let (fx, fy, cx, cy) = intrinsics;
+    let k = core_algos::Intrinsics { fx, fy, cx, cy }
+        .scaled(from_size, to_size)
+        .map_err(to_py_err)?;
+    Ok((k.fx, k.fy, k.cx, k.cy))
+}
+
 /// The Python module.
 #[pymodule]
 #[pyo3(name = "proofreader_core")]
@@ -72,5 +128,7 @@ fn py_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add_function(wrap_pyfunction!(volume_between, m)?)?;
     m.add_function(wrap_pyfunction!(percent_rise, m)?)?;
+    m.add_function(wrap_pyfunction!(depth_to_world_points, m)?)?;
+    m.add_function(wrap_pyfunction!(scale_intrinsics, m)?)?;
     Ok(())
 }
