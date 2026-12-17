@@ -85,7 +85,11 @@ The app writes this in `app/.../recording/RecordingFormat.kt`; the Python reader
 
 ## Assumptions to confirm with the first recordings
 
-- The camera pose and depth image share the same (sensor-native) orientation. If point clouds
-  from different frames do not line up, this is the first suspect.
+- The camera pose and depth image share the same (sensor-native) orientation. Confirmed by the
+  first recordings: the table comes out level (normal along world +y).
+- On the Pixel 11 Pro the depth image is **160×90** (16:9) while the intrinsics describe a
+  640×480 (4:3) camera image. We treat depth as a centre crop of the uniformly scaled camera
+  image (`Intrinsics::scaled` in `rust/core`). Of the candidate mappings this gave the thinnest
+  table plane (~12 mm RMS); the box's known dimensions are the next check.
 - The depth overlay uses the camera texture's coordinates; if the tint looks shifted or rotated
   relative to the image, only the on-screen overlay is affected, not the recorded data.
