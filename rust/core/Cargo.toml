@@ -1,0 +1,23 @@
+[package]
+name = "proofreader-core"
+description = "Dough-rise measurement and model algorithms. Pure Rust, no platform code."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+criterion.workspace = true
+approx.workspace = true
+
+[[bench]]
+name = "volume"
+harness = false
+
+[lints]
+workspace = true

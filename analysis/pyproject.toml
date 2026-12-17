@@ -1,0 +1,65 @@
+[project]
+name = "proofreader-analysis"
+version = "0.1.0"
+description = "Offline analysis of Proofreader recordings, using the same Rust core as the phone."
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    "numpy>=2.5",
+    "proofreader-core",
+]
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.173",
+    "mypy>=2.4",
+    "pip-audit>=2.10",
+    "pytest>=9.2",
+    "ruff>=0.17",
+]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+# Built from rust/py with maturin: the identical Rust code the app runs.
+proofreader-core = { path = "../rust/py" }
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+allowed-confusables = ["×", "−"]
+select = [
+    "E", "W", "F",  # pycodestyle, pyflakes
+    "I",            # import order
+    "UP",           # modern syntax
+    "B",            # likely bugs
+    "SIM", "C4", "RET", "PIE",
+    "N",            # naming
+    "PL",           # pylint
+    "PT",           # pytest style
+    "NPY",          # numpy deprecations
+    "S",            # bandit security checks
+    "RUF",
+    "D",            # docstrings
+    "ANN",          # type annotations
+    "PERF",
+]
+ignore = ["D203", "D213", "PLR2004"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "D", "ANN"]
+
+[tool.mypy]
+strict = true
+warn_unreachable = true
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config", "-ra"]
+xfail_strict = true
+filterwarnings = ["error"]

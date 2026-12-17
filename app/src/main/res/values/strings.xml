@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Proofreader</string>
+    <string name="core_loading">Loading measurement core…</string>
+    <string name="core_ready">Measurement core %1$s ready</string>
+    <string name="core_failed">Measurement core failed to load: %1$s</string>
+</resources>

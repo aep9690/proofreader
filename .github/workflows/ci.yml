@@ -1,0 +1,171 @@
+# Continuous integration: every push and pull request is formatted, linted, statically
+# analysed, tested and built. The Android job produces the APK to sideload.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, test, doc, cargo-deny)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy (warnings are errors)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test (unit + property tests)
+        run: cargo test --workspace --exclude proofreader-py --locked
+      - name: Docs (broken links and missing docs are errors)
+        run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - name: Benchmarks compile
+        run: cargo bench --workspace --exclude proofreader-py --locked --no-run
+      - name: Supply chain (RustSec advisories, licences, sources)
+        run: cargo deny --locked check
+
+  python:
+    name: Python (ruff, mypy, pytest, pip-audit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: analysis
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        working-directory: rust
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - name: Build the Rust extension and install dependencies
+        run: uv sync --locked
+      - name: Format
+        run: uv run ruff format --check
+      - name: Lint
+        run: uv run ruff check --output-format=github
+      - name: Type check
+        run: uv run mypy
+      - name: Test (Rust core vs numpy reference)
+        run: uv run pytest
+      - name: Audit dependencies for known vulnerabilities
+        run: uv run pip-audit --skip-editable
+
+  android:
+    name: Android (ktlint, detekt, lint, tests, APK)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # upload lint and detekt findings to the Security tab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install pinned Rust toolchain (with Android targets)
+        working-directory: rust
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-ndk@4.1.2
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Decode release signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PROOFREADER_KEYSTORE_BASE64 }}
+        if: env.KEYSTORE_BASE64 != ''
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          echo "PROOFREADER_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+      - name: Check, test and build
+        env:
+          PROOFREADER_KEYSTORE_PASSWORD: ${{ secrets.PROOFREADER_KEYSTORE_PASSWORD }}
+          PROOFREADER_KEY_ALIAS: ${{ secrets.PROOFREADER_KEY_ALIAS }}
+          PROOFREADER_KEY_PASSWORD: ${{ secrets.PROOFREADER_KEY_PASSWORD }}
+        run: >-
+          ./gradlew --stacktrace
+          spotlessCheck
+          :app:detekt
+          :app:lint
+          :rustcore:testDebugUnitTest
+          :app:testDebugUnitTest
+          :app:assembleDebug
+          :app:assembleRelease
+          :baselineprofile:assemble
+          :app:dokkaGenerate
+      - name: Upload APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: proofreader-apk
+          path: |
+            app/build/outputs/apk/**/*.apk
+            app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+      - name: Upload API docs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kotlin-docs
+          path: app/build/dokka/html
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-reports
+          path: |
+            app/build/reports/
+            rustcore/build/reports/
+      - name: Upload lint findings to code scanning
+        if: always() && hashFiles('app/build/reports/lint-results-debug.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: app/build/reports/lint-results-debug.sarif
+          category: android-lint
+
+  workflows:
+    name: Workflow security (zizmor)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Audit GitHub Actions workflows
+        run: uvx zizmor@1.33.1 --format=github .github/workflows

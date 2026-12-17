@@ -1,0 +1,7 @@
+# Pins the Rust compiler so local builds and CI agree. rustup installs it on first use.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+# Phone (arm64) and emulator (x86_64) for Android.
+targets = ["aarch64-linux-android", "x86_64-linux-android"]
+profile = "minimal"

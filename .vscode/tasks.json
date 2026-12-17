@@ -1,0 +1,54 @@
+{
+  // Ctrl+Shift+P → "Tasks: Run Task". Each runs the same commands CI does.
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Android: install debug build on phone",
+      "type": "shell",
+      "command": "./gradlew :app:installDebug",
+      "windows": { "command": ".\\gradlew.bat :app:installDebug" },
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "Android: check (format, detekt, lint, tests)",
+      "type": "shell",
+      "command": "./gradlew spotlessCheck :app:detekt :app:lint :rustcore:testDebugUnitTest :app:testDebugUnitTest",
+      "windows": {
+        "command": ".\\gradlew.bat spotlessCheck :app:detekt :app:lint :rustcore:testDebugUnitTest :app:testDebugUnitTest"
+      },
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Android: fix formatting",
+      "type": "shell",
+      "command": "./gradlew spotlessApply",
+      "windows": { "command": ".\\gradlew.bat spotlessApply" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Rust: check (fmt, clippy, test, deny)",
+      "type": "shell",
+      "command": "cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace --exclude proofreader-py && cargo deny check",
+      "options": { "cwd": "${workspaceFolder}/rust" },
+      "group": "test",
+      "problemMatcher": ["$rustc"]
+    },
+    {
+      "label": "Rust: benchmarks",
+      "type": "shell",
+      "command": "cargo bench -p proofreader-core",
+      "options": { "cwd": "${workspaceFolder}/rust" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Python: check (ruff, mypy, pytest, pip-audit)",
+      "type": "shell",
+      "command": "uv sync && uv run ruff format --check && uv run ruff check && uv run mypy && uv run pytest && uv run pip-audit --skip-editable",
+      "options": { "cwd": "${workspaceFolder}/analysis" },
+      "group": "test",
+      "problemMatcher": []
+    }
+  ]
+}

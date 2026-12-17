@@ -1,0 +1,26 @@
+//! Errors returned by the algorithms.
+
+/// Why an algorithm could not produce a trustworthy result.
+///
+/// The app shows these to the user rather than guessing ("garbage in, garbage
+/// out"), so each variant should map to something the user can fix.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum CoreError {
+    /// Two grids that must line up cell for cell have different sizes.
+    #[error("grid sizes differ: surface has {surface} cells, reference has {reference}")]
+    LengthMismatch {
+        /// Cells in the dough-surface grid.
+        surface: usize,
+        /// Cells in the reference (empty container or counter) grid.
+        reference: usize,
+    },
+    /// The area of one grid cell is zero, negative, infinite or NaN.
+    #[error("cell area must be finite and positive, got {0}")]
+    InvalidCellArea(f64),
+    /// No cell had valid depth in both grids, so there is nothing to measure.
+    #[error("no cell has valid depth in both scans")]
+    NoValidCells,
+    /// A volume is zero, negative, infinite or NaN where a positive one is needed.
+    #[error("volume must be finite and positive, got {0}")]
+    InvalidVolume(f64),
+}

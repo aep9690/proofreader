@@ -1,0 +1,14 @@
+{
+  "recommendations": [
+    "rust-lang.rust-analyzer",
+    "fwcd.kotlin",
+    "vscjava.vscode-gradle",
+    "ms-python.python",
+    "charliermarsh.ruff",
+    "ms-python.mypy-type-checker",
+    "tamasfe.even-better-toml",
+    "github.vscode-github-actions",
+    "editorconfig.editorconfig",
+    "bierner.markdown-mermaid"
+  ]
+}

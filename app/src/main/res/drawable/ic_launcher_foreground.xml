@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hand-translated from design/icon/proofreader-icon.svg (same 108-unit grid). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Dough -->
+    <path
+        android:fillColor="#FF5A1F"
+        android:pathData="M22,51.6C22,43.2 30.28,33 45,33C59.72,33 68,43.2 68,51.6C68,62.4 62.48,63 45,63C27.52,63 22,62.4 22,51.6Z" />
+    <!-- Score -->
+    <path
+        android:pathData="M34,45Q45,36 57.9,39.6"
+        android:strokeWidth="5"
+        android:strokeColor="#000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Lens -->
+    <path
+        android:pathData="M14,47a31,31 0,1 0,62 0a31,31 0,1 0,-62 0"
+        android:strokeWidth="6"
+        android:strokeColor="#FFFFFF" />
+    <!-- Handle -->
+    <path
+        android:pathData="M68,70L86,88"
+        android:strokeWidth="9"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

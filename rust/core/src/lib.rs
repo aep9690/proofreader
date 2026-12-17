@@ -1,0 +1,23 @@
+//! Proofreader's measurement and model algorithms.
+//!
+//! This crate is pure Rust with no platform code. The same compiled logic runs
+//! on the phone (through the `proofreader-ffi` crate and its generated Kotlin
+//! bindings) and on a computer (through the `proofreader-py` Python module), so
+//! an algorithm prototyped offline is the one that ships.
+//!
+//! Library code never panics on bad input: every fallible function returns
+//! [`CoreError`], and the clippy lints in the workspace enforce that.
+#![forbid(unsafe_code)]
+
+mod error;
+mod volume;
+
+pub use error::CoreError;
+pub use volume::{VolumeEstimate, percent_rise, volume_between};
+
+/// Version of this crate, so the app and the analysis tools can report which
+/// algorithm build produced a result.
+#[must_use]
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}

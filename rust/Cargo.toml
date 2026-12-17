@@ -1,0 +1,64 @@
+# Rust workspace: the measurement and model algorithms, shared by the phone app
+# (through `ffi`, via uniffi → Kotlin) and by offline analysis (through `py`, via PyO3 → Python).
+[workspace]
+resolver = "3"
+members = ["core", "ffi", "py", "uniffi-bindgen"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+proofreader-core = { path = "core" }
+thiserror = "2.0.21"
+uniffi = "0.33.0"
+pyo3 = "0.30.1"
+proptest = "1.12.0"
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+approx = "0.7.0"
+
+# Lints shared by every crate. CI runs clippy with `-D warnings`, so warnings fail the build.
+[workspace.lints.rust]
+missing_docs = "warn"
+unused_qualifications = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Robustness: no hidden panics in library code. Return a Result instead.
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"
+# Numerics: make lossy float/int conversions explicit and reviewed.
+cast_possible_truncation = "warn"
+float_cmp = "warn"
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+
+[profile.release]
+# Fast app: full optimisation across crate boundaries.
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+# Robust app: integer overflow is a bug, so catch it in release too (cost is small).
+overflow-checks = true
+# Keep line tables so simpleperf / Perfetto can symbolise native frames.
+# The Android Gradle plugin strips symbols from the APK; unstripped copies stay in build/.
+debug = "line-tables-only"
+# Must stay "unwind": uniffi and PyO3 turn a Rust panic into a Kotlin/Python exception
+# instead of aborting the whole app.
+panic = "unwind"
+
+# `cargo build --profile profiling`: release speed with full debug info for profilers.
+[profile.profiling]
+inherits = "release"
+debug = true
+
+# Test builds: optimise dependencies so property tests over large grids stay fast.
+[profile.dev.package."*"]
+opt-level = 2

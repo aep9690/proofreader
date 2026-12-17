@@ -1,0 +1,31 @@
+# Dependabot: weekly pull requests that update dependencies (CI checks each one).
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /
+    schedule: { interval: weekly }
+    ignore:
+      # Hold Kotlin at 2.4.x until CodeQL supports newer compilers (see libs.versions.toml).
+      - dependency-name: "org.jetbrains.kotlin*"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+    groups:
+      android:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /rust
+    schedule: { interval: weekly }
+    groups:
+      rust:
+        patterns: ["*"]
+  - package-ecosystem: uv
+    directory: /analysis
+    schedule: { interval: weekly }
+    groups:
+      python:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions:
+        patterns: ["*"]
