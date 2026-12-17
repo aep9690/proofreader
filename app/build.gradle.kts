@@ -25,8 +25,10 @@ android {
         minSdk = 35
         targetSdk = 37
         // CI run number, so each build is newer than the last and installs as an update.
-        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
-        versionName = "0.1.0"
+        // versionName matches the GitHub Release tag (v0.1.<run>) so Obtainium can compare them.
+        val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
+        versionCode = runNumber
+        versionName = "0.1.$runNumber"
     }
 
     signingConfigs {

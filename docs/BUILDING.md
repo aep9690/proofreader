@@ -155,6 +155,26 @@ adb logcat --pid=$(adb shell pidof io.github.aep9690.proofreader)   # app logs
 `proofreader-apk` artifact, unzip it, then `adb install -r app-release.apk` (or copy the APK to the
 phone and open it, allowing "install unknown apps" for your file manager).
 
+### Automatic updates with Obtainium
+
+Every push to `main` that passes all CI checks is published as a GitHub Release
+(`v0.1.<run number>`) with the signed APK attached. [Obtainium](https://github.com/ImranR98/Obtainium),
+a free, open-source app, watches those releases and installs updates on the phone.
+
+One-time setup on the phone:
+
+1. Install Obtainium from its GitHub releases page (or from F-Droid), allowing your browser to
+   install unknown apps when Android asks.
+2. In Obtainium: **Add App** → paste `https://github.com/aep9690/proofreader` → **Add**.
+3. Tap **Install**. If an earlier Proofreader build is already installed, it is replaced as long
+   as it was signed with the same key; a debug build or one signed by CI's throw-away key must be
+   uninstalled first.
+4. In Obtainium's settings, set the background update-check interval and turn on background
+   updates. From Android 12 on, Obtainium can update apps it installed without a prompt.
+
+The releases are public (the repository is public): anyone can download the APK, but only your
+signing key can produce an update the phone will accept.
+
 Debug and release builds have the same application ID, so only one can be installed at a time.
 Release builds are what you should use day to day: they are optimised by R8 and start faster.
 

@@ -169,3 +169,36 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Audit GitHub Actions workflows
         run: uvx zizmor@1.33.1 --format=github .github/workflows
+
+  release:
+    name: Publish release (main only)
+    # Only builds of main that passed every check become releases. Obtainium on the phone
+    # watches the repository's releases and installs each new APK.
+    needs: [rust, python, android, workflows]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and tag
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: proofreader-apk
+          path: apk
+      - name: Create GitHub Release with the signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_NUMBER: ${{ github.run_number }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          apk=apk/release/app-release.apk
+          if [ ! -f "$apk" ]; then
+            echo "::error::No signed release APK (app-release.apk). Are the signing secrets set?"
+            exit 1
+          fi
+          version="0.1.$RUN_NUMBER"
+          cp "$apk" "proofreader-$version.apk"
+          gh release create "v$version" "proofreader-$version.apk" \
+            --target "$COMMIT" \
+            --title "Proofreader $version" \
+            --notes "Automatic build of main at $COMMIT."
