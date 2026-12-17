@@ -22,7 +22,13 @@ pub struct Intrinsics {
 
 impl Intrinsics {
     /// The same camera seen at another resolution: ARCore reports intrinsics for
-    /// the CPU camera image, while the depth image is smaller.
+    /// the CPU camera image, while the depth image is smaller and may have another
+    /// aspect ratio (on the Pixel 11 Pro: 640×480 camera image, 160×90 depth).
+    ///
+    /// Pixels stay square: the image is scaled uniformly until it covers `to`, and the
+    /// excess is cropped equally from both sides (a centre crop). With equal aspect
+    /// ratios this is plain scaling. Checked against recordings in which the table
+    /// plane comes out thinnest under this model (see docs/SPIKE.md).
     ///
     /// # Errors
     /// [`CoreError::InvalidIntrinsics`] if either size has a zero dimension.
@@ -31,13 +37,16 @@ impl Intrinsics {
         if from.0 == 0 || from.1 == 0 || to.0 == 0 || to.1 == 0 {
             return Err(CoreError::InvalidIntrinsics);
         }
-        let sx = to.0 as f32 / from.0 as f32;
-        let sy = to.1 as f32 / from.1 as f32;
+        let (fw, fh) = (from.0 as f32, from.1 as f32);
+        let (tw, th) = (to.0 as f32, to.1 as f32);
+        let s = (tw / fw).max(th / fh);
+        let crop_x = (fw * s - tw) / 2.0;
+        let crop_y = (fh * s - th) / 2.0;
         Ok(Self {
-            fx: self.fx * sx,
-            fy: self.fy * sy,
-            cx: self.cx * sx,
-            cy: self.cy * sy,
+            fx: self.fx * s,
+            fy: self.fy * s,
+            cx: self.cx * s - crop_x,
+            cy: self.cy * s - crop_y,
         })
     }
 
@@ -237,6 +246,22 @@ mod tests {
         };
         let r = depth_to_world_points(&[1], &[0], 1, &K, &bad_pose, 0, 5.0);
         assert_eq!(r, Err(CoreError::InvalidPose));
+    }
+
+    #[test]
+    fn scaling_to_a_wider_depth_image_crops_top_and_bottom() {
+        // Pixel 11 Pro: 640x480 camera image, 160x90 depth. Scale 1/4, then 120 -> 90 rows.
+        let k = Intrinsics {
+            fx: 458.0,
+            fy: 457.0,
+            cx: 320.0,
+            cy: 240.0,
+        };
+        let d = k.scaled((640, 480), (160, 90)).unwrap();
+        assert_relative_eq!(d.fx, 114.5);
+        assert_relative_eq!(d.fy, 114.25);
+        assert_relative_eq!(d.cx, 80.0);
+        assert_relative_eq!(d.cy, 45.0);
     }
 
     #[test]
