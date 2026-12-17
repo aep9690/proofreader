@@ -2,6 +2,9 @@ package io.github.aep9690.proofreader.recording
 
 import android.content.ContentResolver
 import android.content.ContentValues
+import android.graphics.ImageFormat
+import android.graphics.Rect
+import android.graphics.YuvImage
 import android.net.Uri
 import android.provider.MediaStore
 import kotlinx.coroutines.CoroutineScope
@@ -22,7 +25,8 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * [offer] is called on the camera/GL thread and never blocks: frames go into a bounded queue
  * that a background coroutine drains to disk. If the disk falls behind, frames are dropped
- * and counted rather than stalling the camera.
+ * and counted rather than stalling the camera. Camera snapshots are JPEG-compressed on the
+ * writer's thread too.
  */
 class RecordingWriter private constructor(
     private val resolver: ContentResolver,
@@ -43,6 +47,8 @@ class RecordingWriter private constructor(
 
     private val depthOut = open(RecordingFormat.DEPTH, "application/octet-stream")
     private val confOut = open(RecordingFormat.CONFIDENCE, "application/octet-stream")
+    private val smoothOut =
+        if (meta.settings.smoothDepth) open(RecordingFormat.SMOOTH_DEPTH, "application/octet-stream") else null
     private val csvOut = open(RecordingFormat.FRAMES, "text/csv")
     private val metaUri = insert(RecordingFormat.META, "application/json")
 
@@ -52,9 +58,13 @@ class RecordingWriter private constructor(
                 writeMeta(meta)
                 csvOut.write(RecordingFormat.CSV_HEADER.toByteArray())
                 for (frame in queue) {
+                    val index = written.get()
                     depthOut.write(frame.depth)
                     confOut.write(frame.confidence)
-                    csvOut.write(RecordingFormat.csvRow(written.get(), frame).toByteArray())
+                    // Keep frames aligned: a frame without smoothed depth gets zeros (= no data).
+                    smoothOut?.write(frame.smoothDepth ?: ByteArray(frame.depth.size))
+                    frame.snapshot?.let { writeSnapshot(index, it) }
+                    csvOut.write(RecordingFormat.csvRow(index, frame).toByteArray())
                     written.incrementAndGet()
                 }
             } catch (e: IOException) {
@@ -63,21 +73,29 @@ class RecordingWriter private constructor(
             }
         }
 
+    /** Whether frames should carry ARCore's smoothed depth. */
+    val wantsSmoothDepth: Boolean get() = meta.settings.smoothDepth
+
     /** Queues a frame for writing. Never blocks; returns false if the frame was dropped. */
     fun offer(frame: FrameRecord): Boolean {
-        val ok = error == null && queue.trySend(frame).isSuccess
+        // A frame of another size (camera settings just changed) would corrupt the files.
+        val fits = frame.depth.size == meta.depthWidth * meta.depthHeight * DEPTH_BYTES
+        val ok = fits && error == null && queue.trySend(frame).isSuccess
         if (!ok) dropped.incrementAndGet()
         return ok
     }
 
-    /** Stops accepting frames, writes everything queued, and makes the files visible. */
-    suspend fun finish() {
+    /**
+     * Stops accepting frames, writes everything queued, and makes the files visible.
+     * [notes] replaces the notes given at the start (they may have been edited since).
+     */
+    suspend fun finish(notes: String = meta.notes) {
         queue.close()
         drainJob.join()
         withContext(Dispatchers.IO) {
-            listOf(depthOut, confOut, csvOut).forEach { closeQuietly(it) }
+            listOfNotNull(depthOut, confOut, smoothOut, csvOut).forEach { closeQuietly(it) }
             if (error == null) {
-                writeMeta(meta.copy(frameCount = written.get(), droppedFrames = dropped.get()))
+                writeMeta(meta.copy(notes = notes, frameCount = written.get(), droppedFrames = dropped.get()))
             }
             val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
             uris.forEach { resolver.update(it, done, null, null) }
@@ -87,6 +105,17 @@ class RecordingWriter private constructor(
     private fun writeMeta(m: RecordingMeta) {
         resolver.openOutputStream(metaUri, "wt")?.use { it.write(RecordingFormat.metaJson(m).toByteArray()) }
             ?: throw IOException("cannot open meta.json")
+    }
+
+    private fun writeSnapshot(
+        index: Int,
+        snap: Snapshot,
+    ) {
+        val uri = insert(RecordingFormat.snapshotName(index), "image/jpeg")
+        resolver.openOutputStream(uri, "w")?.use { out ->
+            YuvImage(snap.nv21(), ImageFormat.NV21, snap.width, snap.height, null)
+                .compressToJpeg(Rect(0, 0, snap.width, snap.height), JPEG_QUALITY, out)
+        } ?: throw IOException("cannot open snapshot $index")
     }
 
     private fun insert(
@@ -131,6 +160,8 @@ class RecordingWriter private constructor(
         /** ~2 s of frames at 30 fps; at ~150 kB per frame that is ~9 MB of RAM at most. */
         private const val QUEUE_FRAMES = 64
         private const val STREAM_BUFFER_BYTES = 1 shl 20
+        private const val JPEG_QUALITY = 85
+        private const val DEPTH_BYTES = 2
 
         /** Creates the files and starts the background writer. Call off the main thread. */
         fun start(

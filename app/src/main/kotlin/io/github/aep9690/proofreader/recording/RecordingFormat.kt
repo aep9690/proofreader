@@ -1,6 +1,7 @@
 package io.github.aep9690.proofreader.recording
 
 import java.nio.ByteBuffer
+import java.util.Locale
 
 /**
  * On-disk format of a depth recording (version [FORMAT_VERSION]); see docs/SPIKE.md.
@@ -9,18 +10,26 @@ import java.nio.ByteBuffer
  * Pure functions only, so they run in JVM unit tests.
  */
 object RecordingFormat {
-    const val FORMAT_VERSION = 1
+    const val FORMAT_VERSION = 2
 
     const val META = "meta.json"
     const val FRAMES = "frames.csv"
     const val DEPTH = "depth.u16"
+    const val SMOOTH_DEPTH = "depth_smooth.u16"
     const val CONFIDENCE = "confidence.u8"
+
+    /** One camera snapshot about this often while recording. */
+    const val SNAPSHOT_INTERVAL_MS = 1000L
+
+    /** File name of the camera snapshot taken with frame [index]. */
+    fun snapshotName(index: Int): String = "snap-%06d.jpg".format(Locale.ROOT, index)
 
     val FRAME_COLUMNS =
         listOf(
             "index",
             "frame_timestamp_ns",
             "depth_timestamp_ns",
+            "smooth_timestamp_ns",
             "tx",
             "ty",
             "tz",
@@ -34,6 +43,13 @@ object RecordingFormat {
             "cy",
             "image_width",
             "image_height",
+            "tex_fx",
+            "tex_fy",
+            "tex_cx",
+            "tex_cy",
+            "tex_width",
+            "tex_height",
+            "snapshot",
         )
 
     val CSV_HEADER: String = FRAME_COLUMNS.joinToString(",", postfix = "\n")
@@ -46,29 +62,56 @@ object RecordingFormat {
         buildString {
             append(index).append(',')
             append(frame.frameTimestampNs).append(',')
-            append(frame.depthTimestampNs)
+            append(frame.depthTimestampNs).append(',')
+            append(if (frame.smoothDepth != null) frame.smoothTimestampNs else 0L)
             for (v in frame.translation) append(',').append(v)
             for (v in frame.rotation) append(',').append(v)
-            append(',').append(frame.focalLength[0]).append(',').append(frame.focalLength[1])
-            append(',').append(frame.principalPoint[0]).append(',').append(frame.principalPoint[1])
-            append(',').append(frame.imageWidth).append(',').append(frame.imageHeight)
+            appendIntrinsics(frame.image)
+            appendIntrinsics(frame.texture)
+            append(',').append(if (frame.snapshot != null) 1 else 0)
             append('\n')
         }
 
-    /** meta.json. [frameCount] and [droppedFrames] are null while still recording. */
+    private fun StringBuilder.appendIntrinsics(k: Intrinsics) {
+        append(',').append(k.fx).append(',').append(k.fy)
+        append(',').append(k.cx).append(',').append(k.cy)
+        append(',').append(k.width).append(',').append(k.height)
+    }
+
+    /** meta.json. [RecordingMeta.frameCount] and [RecordingMeta.droppedFrames] are null while recording. */
     fun metaJson(meta: RecordingMeta): String =
         buildString {
             append("{\n")
-            append("  \"format_version\": ").append(FORMAT_VERSION).append(",\n")
-            append("  \"app_version\": ").append(jsonString(meta.appVersion)).append(",\n")
-            append("  \"device\": ").append(jsonString(meta.device)).append(",\n")
-            append("  \"started_at\": ").append(jsonString(meta.startedAt)).append(",\n")
-            append("  \"depth_width\": ").append(meta.depthWidth).append(",\n")
-            append("  \"depth_height\": ").append(meta.depthHeight).append(",\n")
-            append("  \"frame_count\": ").append(meta.frameCount ?: "null").append(",\n")
-            append("  \"dropped_frames\": ").append(meta.droppedFrames ?: "null").append("\n")
+            field("format_version", FORMAT_VERSION.toString())
+            field("app_version", jsonString(meta.appVersion))
+            field("device", jsonString(meta.device))
+            field("started_at", jsonString(meta.startedAt))
+            field("notes", jsonString(meta.notes))
+            field("depth_mode", jsonString(meta.settings.depthMode))
+            field("focus_mode", jsonString(meta.settings.focusMode))
+            field("camera", meta.settings.camera?.let(::cameraJson) ?: "null")
+            field("smooth_depth", meta.settings.smoothDepth.toString())
+            field("snapshot_interval_ms", SNAPSHOT_INTERVAL_MS.toString())
+            field("depth_width", meta.depthWidth.toString())
+            field("depth_height", meta.depthHeight.toString())
+            field("frame_count", meta.frameCount?.toString() ?: "null")
+            field("dropped_frames", meta.droppedFrames?.toString() ?: "null", last = true)
             append("}\n")
         }
+
+    private fun StringBuilder.field(
+        name: String,
+        json: String,
+        last: Boolean = false,
+    ) {
+        append("  \"").append(name).append("\": ").append(json)
+        append(if (last) "\n" else ",\n")
+    }
+
+    private fun cameraJson(c: CameraInfo): String =
+        """{"image_width": ${c.imageWidth}, "image_height": ${c.imageHeight}, """ +
+            """"texture_width": ${c.textureWidth}, "texture_height": ${c.textureHeight}, """ +
+            """"fps_min": ${c.fpsMin}, "fps_max": ${c.fpsMax}, "depth_sensor": ${c.depthSensor}}"""
 
     /** JSON string literal with the escapes JSON requires. */
     fun jsonString(s: String): String =
@@ -109,6 +152,62 @@ object RecordingFormat {
         }
         return out
     }
+
+    /**
+     * Converts a YUV_420_888 camera image (three planes, any row and pixel strides) into NV21
+     * (full Y plane, then interleaved V/U at half resolution), the layout `YuvImage` compresses.
+     */
+    fun yuvToNv21(
+        y: Plane,
+        u: Plane,
+        v: Plane,
+        width: Int,
+        height: Int,
+    ): ByteArray {
+        val out = ByteArray(width * height + 2 * (width / 2) * (height / 2))
+        val yb = y.buffer.duplicate()
+        for (row in 0 until height) {
+            for (col in 0 until width) {
+                out[row * width + col] = yb.get(row * y.rowStride + col * y.pixelStride)
+            }
+        }
+        var o = width * height
+        val ub = u.buffer.duplicate()
+        val vb = v.buffer.duplicate()
+        for (row in 0 until height / 2) {
+            for (col in 0 until width / 2) {
+                out[o++] = vb.get(row * v.rowStride + col * v.pixelStride)
+                out[o++] = ub.get(row * u.rowStride + col * u.pixelStride)
+            }
+        }
+        return out
+    }
+
+    /** One plane of an Android image, as a plain value (testable without Android). */
+    class Plane(
+        val buffer: ByteBuffer,
+        val rowStride: Int,
+        val pixelStride: Int,
+    )
+}
+
+/** Pinhole intrinsics in pixels of an image [width] × [height]. */
+class Intrinsics(
+    val fx: Float,
+    val fy: Float,
+    val cx: Float,
+    val cy: Float,
+    val width: Int,
+    val height: Int,
+)
+
+/** A YUV_420_888 camera image (Y, U, V planes), to be compressed to JPEG by the writer. */
+class Snapshot(
+    val planes: List<RecordingFormat.Plane>,
+    val width: Int,
+    val height: Int,
+) {
+    fun nv21(): ByteArray = RecordingFormat.yuvToNv21(planes[0], planes[1], planes[2], width, height)
 }
 
 /** Camera data and depth for one frame, copied out of ARCore so it can cross threads. */
@@ -119,16 +218,47 @@ class FrameRecord(
     val translation: FloatArray,
     /** Camera-to-world rotation quaternion x, y, z, w. */
     val rotation: FloatArray,
-    /** fx, fy in pixels of the CPU camera image. */
-    val focalLength: FloatArray,
-    /** cx, cy in pixels of the CPU camera image. */
-    val principalPoint: FloatArray,
-    val imageWidth: Int,
-    val imageHeight: Int,
-    /** Depth image, little-endian uint16 millimetres, tightly packed. */
+    /** Intrinsics of the CPU camera image. */
+    val image: Intrinsics,
+    /** Intrinsics of the GPU camera texture (may have another size and aspect ratio). */
+    val texture: Intrinsics,
+    /** Raw depth image, little-endian uint16 millimetres, tightly packed. */
     val depth: ByteArray,
     /** Confidence image, uint8, tightly packed. */
     val confidence: ByteArray,
+    /** ARCore's smoothed depth (same layout as [depth]); null if not available for this frame. */
+    val smoothDepth: ByteArray? = null,
+    val smoothTimestampNs: Long = 0,
+    val snapshot: Snapshot? = null,
+)
+
+/** The camera configuration ARCore is running (from `CameraConfig`). */
+data class CameraInfo(
+    val imageWidth: Int,
+    val imageHeight: Int,
+    val textureWidth: Int,
+    val textureHeight: Int,
+    val fpsMin: Int,
+    val fpsMax: Int,
+    val depthSensor: Boolean,
+) {
+    val label: String
+        get() {
+            val fps = if (fpsMin == fpsMax) "$fpsMax" else "$fpsMin–$fpsMax"
+            val tof = if (depthSensor) " · depth sensor" else ""
+            return "$imageWidth×$imageHeight · tex $textureWidth×$textureHeight · $fps fps$tof"
+        }
+}
+
+/** Capture settings in effect for a recording, as stored in meta.json. */
+data class SettingsMeta(
+    /** "automatic" or "raw_depth_only". */
+    val depthMode: String,
+    /** "auto" or "fixed". */
+    val focusMode: String,
+    val camera: CameraInfo?,
+    /** Whether depth_smooth.u16 is written. */
+    val smoothDepth: Boolean,
 )
 
 /** Contents of meta.json. */
@@ -136,6 +266,8 @@ data class RecordingMeta(
     val appVersion: String,
     val device: String,
     val startedAt: String,
+    val notes: String,
+    val settings: SettingsMeta,
     val depthWidth: Int,
     val depthHeight: Int,
     val frameCount: Int? = null,
