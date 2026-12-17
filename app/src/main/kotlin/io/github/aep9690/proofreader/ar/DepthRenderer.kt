@@ -1,0 +1,318 @@
+package io.github.aep9690.proofreader.ar
+
+import android.opengl.GLES11Ext
+import android.opengl.GLES30
+import android.opengl.GLSurfaceView
+import androidx.tracing.trace
+import com.google.ar.core.Coordinates2d
+import com.google.ar.core.Frame
+import com.google.ar.core.Session
+import com.google.ar.core.TrackingState
+import com.google.ar.core.exceptions.CameraNotAvailableException
+import com.google.ar.core.exceptions.NotYetAvailableException
+import io.github.aep9690.proofreader.recording.FrameRecord
+import io.github.aep9690.proofreader.recording.RecordingFormat
+import io.github.aep9690.proofreader.recording.RecordingWriter
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.opengles.GL10
+
+/** What the renderer reports to the UI, a few times per second. */
+data class ArStatus(
+    val tracking: String = "Starting camera…",
+    val depthWidth: Int = 0,
+    val depthHeight: Int = 0,
+    val framesWritten: Int = 0,
+    val framesDropped: Int = 0,
+    val error: String? = null,
+) {
+    val hasDepth: Boolean get() = depthWidth > 0
+}
+
+/**
+ * Runs on the GL thread: updates the ARCore session each frame, draws the camera image with
+ * the raw depth tinted over it, and hands new depth frames to the active [writer].
+ */
+class DepthRenderer(
+    private val displayRotation: () -> Int,
+) : GLSurfaceView.Renderer {
+    /** Set by the UI thread. Swapped only while the GL thread is paused or between frames. */
+    @Volatile var session: Session? = null
+
+    /** Non-null while recording. */
+    @Volatile var writer: RecordingWriter? = null
+
+    @Volatile var showDepth: Boolean = true
+
+    private val statusFlow = MutableStateFlow(ArStatus())
+    val status: StateFlow<ArStatus> = statusFlow
+
+    private var cameraTexture = 0
+    private var depthTexture = 0
+    private var confidenceTexture = 0
+    private var program = 0
+    private var textureBoundToSession: Session? = null
+    private var viewportWidth = 0
+    private var viewportHeight = 0
+    private var lastDepthTimestamp = -1L
+    private var lastStatusNs = 0L
+    private var depthUpload: ByteBuffer = ByteBuffer.allocateDirect(0)
+    private var confUpload: ByteBuffer = ByteBuffer.allocateDirect(0)
+
+    private val quadPositions = floatBuffer(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
+    private val quadTexCoords = floatBuffer(FloatArray(8))
+
+    override fun onSurfaceCreated(
+        gl: GL10?,
+        config: EGLConfig?,
+    ) {
+        GLES30.glClearColor(0f, 0f, 0f, 1f)
+        val textures = IntArray(TEXTURE_COUNT)
+        GLES30.glGenTextures(TEXTURE_COUNT, textures, 0)
+        cameraTexture = textures[0]
+        depthTexture = textures[1]
+        confidenceTexture = textures[2]
+        configureTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexture, GLES30.GL_LINEAR)
+        // NEAREST: depth is packed into two bytes; interpolating them would produce nonsense.
+        configureTexture(GLES30.GL_TEXTURE_2D, depthTexture, GLES30.GL_NEAREST)
+        configureTexture(GLES30.GL_TEXTURE_2D, confidenceTexture, GLES30.GL_NEAREST)
+        program = Shaders.program(Shaders.VERTEX, Shaders.FRAGMENT)
+        textureBoundToSession = null
+    }
+
+    override fun onSurfaceChanged(
+        gl: GL10?,
+        width: Int,
+        height: Int,
+    ) {
+        GLES30.glViewport(0, 0, width, height)
+        viewportWidth = width
+        viewportHeight = height
+        session?.setDisplayGeometry(displayRotation(), width, height)
+    }
+
+    override fun onDrawFrame(gl: GL10?) {
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+        val session = session ?: return
+        if (textureBoundToSession !== session) {
+            session.setCameraTextureName(cameraTexture)
+            session.setDisplayGeometry(displayRotation(), viewportWidth, viewportHeight)
+            textureBoundToSession = session
+        }
+        val frame =
+            try {
+                trace("Proofreader.session.update") { session.update() }
+            } catch (e: CameraNotAvailableException) {
+                statusFlow.value = statusFlow.value.copy(error = "Camera not available: ${e.message}")
+                return
+            }
+        if (frame.hasDisplayGeometryChanged() || frame.timestamp == 0L) {
+            updateTexCoords(frame)
+        }
+        val depth = trace("Proofreader.depth") { acquireDepth(frame) }
+        draw(depth != null)
+        publishStatus(frame, depth)
+    }
+
+    private class Depth(
+        val width: Int,
+        val height: Int,
+        val timestampNs: Long,
+        val depth: ByteArray,
+        val confidence: ByteArray,
+    )
+
+    /** Copies the latest raw depth and confidence images, uploads them, records if new. */
+    private fun acquireDepth(frame: Frame): Depth? {
+        val depth =
+            try {
+                frame.acquireRawDepthImage16Bits().use { d ->
+                    frame.acquireRawDepthConfidenceImage().use { c ->
+                        val dp = d.planes[0]
+                        val cp = c.planes[0]
+                        Depth(
+                            d.width,
+                            d.height,
+                            d.timestamp,
+                            RecordingFormat.packPlane(dp.buffer, dp.rowStride, d.width, d.height, DEPTH_BYTES),
+                            RecordingFormat.packPlane(cp.buffer, cp.rowStride, c.width, c.height, CONFIDENCE_BYTES),
+                        )
+                    }
+                }
+            } catch (_: NotYetAvailableException) {
+                return null
+            }
+        upload(depth)
+        if (depth.timestampNs != lastDepthTimestamp) {
+            lastDepthTimestamp = depth.timestampNs
+            record(frame, depth)
+        }
+        return depth
+    }
+
+    private fun record(
+        frame: Frame,
+        depth: Depth,
+    ) {
+        val writer = writer ?: return
+        val camera = frame.camera
+        if (camera.trackingState != TrackingState.TRACKING) return
+        val pose = camera.pose
+        val intrinsics = camera.imageIntrinsics
+        val dims = intrinsics.imageDimensions
+        writer.offer(
+            FrameRecord(
+                frameTimestampNs = frame.timestamp,
+                depthTimestampNs = depth.timestampNs,
+                translation = pose.translation,
+                rotation = pose.rotationQuaternion,
+                focalLength = intrinsics.focalLength,
+                principalPoint = intrinsics.principalPoint,
+                imageWidth = dims[0],
+                imageHeight = dims[1],
+                depth = depth.depth,
+                confidence = depth.confidence,
+            ),
+        )
+    }
+
+    private fun upload(depth: Depth) {
+        depthUpload = refill(depthUpload, depth.depth)
+        confUpload = refill(confUpload, depth.confidence)
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, depthTexture)
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D,
+            0,
+            GLES30.GL_RG8,
+            depth.width,
+            depth.height,
+            0,
+            GLES30.GL_RG,
+            GLES30.GL_UNSIGNED_BYTE,
+            depthUpload,
+        )
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, confidenceTexture)
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D,
+            0,
+            GLES30.GL_R8,
+            depth.width,
+            depth.height,
+            0,
+            GLES30.GL_RED,
+            GLES30.GL_UNSIGNED_BYTE,
+            confUpload,
+        )
+    }
+
+    private fun draw(hasDepth: Boolean) {
+        GLES30.glUseProgram(program)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTexture)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, depthTexture)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, confidenceTexture)
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "u_Camera"), 0)
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "u_Depth"), 1)
+        GLES30.glUniform1i(GLES30.glGetUniformLocation(program, "u_Confidence"), 2)
+        GLES30.glUniform1f(
+            GLES30.glGetUniformLocation(program, "u_ShowDepth"),
+            if (showDepth && hasDepth) 1f else 0f,
+        )
+        GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 0, quadPositions)
+        GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, 0, quadTexCoords)
+        GLES30.glEnableVertexAttribArray(0)
+        GLES30.glEnableVertexAttribArray(1)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, QUAD_VERTICES)
+        GLES30.glDisableVertexAttribArray(0)
+        GLES30.glDisableVertexAttribArray(1)
+    }
+
+    /** Maps the screen quad to camera-texture coordinates (handles rotation and cropping). */
+    private fun updateTexCoords(frame: Frame) {
+        quadPositions.rewind()
+        quadTexCoords.rewind()
+        frame.transformCoordinates2d(
+            Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES,
+            quadPositions,
+            Coordinates2d.TEXTURE_NORMALIZED,
+            quadTexCoords,
+        )
+        quadPositions.rewind()
+        quadTexCoords.rewind()
+    }
+
+    private fun publishStatus(
+        frame: Frame,
+        depth: Depth?,
+    ) {
+        val now = System.nanoTime()
+        if (now - lastStatusNs < STATUS_INTERVAL_NS) return
+        lastStatusNs = now
+        val camera = frame.camera
+        val tracking =
+            when (camera.trackingState) {
+                TrackingState.TRACKING -> "Tracking"
+                TrackingState.PAUSED -> "Not tracking: ${camera.trackingFailureReason.name.lowercase()}"
+                else -> "Tracking stopped"
+            }
+        val w = writer
+        statusFlow.value =
+            ArStatus(
+                tracking = tracking,
+                depthWidth = depth?.width ?: statusFlow.value.depthWidth,
+                depthHeight = depth?.height ?: statusFlow.value.depthHeight,
+                framesWritten = w?.framesWritten ?: 0,
+                framesDropped = w?.framesDropped ?: 0,
+                error = w?.error?.let { "Recording failed: ${it.message}" },
+            )
+    }
+
+    private companion object {
+        const val STATUS_INTERVAL_NS = 200_000_000L
+        const val TEXTURE_COUNT = 3 // camera, depth, confidence
+        const val DEPTH_BYTES = 2 // uint16 millimetres
+        const val CONFIDENCE_BYTES = 1
+        const val QUAD_VERTICES = 4 // full-screen quad as a triangle strip
+
+        fun configureTexture(
+            target: Int,
+            texture: Int,
+            filter: Int,
+        ) {
+            GLES30.glBindTexture(target, texture)
+            GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+            GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_MIN_FILTER, filter)
+            GLES30.glTexParameteri(target, GLES30.GL_TEXTURE_MAG_FILTER, filter)
+        }
+
+        fun floatBuffer(values: FloatArray): FloatBuffer =
+            ByteBuffer
+                .allocateDirect(values.size * Float.SIZE_BYTES)
+                .order(ByteOrder.nativeOrder())
+                .asFloatBuffer()
+                .apply {
+                    put(values)
+                    rewind()
+                }
+
+        /** Reuses [buf] when big enough; GL needs a direct buffer. */
+        fun refill(
+            buf: ByteBuffer,
+            data: ByteArray,
+        ): ByteBuffer {
+            val out = if (buf.capacity() >= data.size) buf else ByteBuffer.allocateDirect(data.size)
+            out.clear()
+            out.put(data)
+            out.flip()
+            return out
+        }
+    }
+}

@@ -37,4 +37,4 @@ Personal Android app (Kotlin) that measures bread dough rise with the phone's de
 
 ## Current step
 
-Build the feasibility spike described at the end of `design/DESIGN.md` before any styled UI.
+Feasibility spike (end of `design/DESIGN.md`), before any styled UI. The app records raw depth, confidence, pose and intrinsics (`docs/SPIKE.md`, format v1); `analysis/` loads recordings and makes point clouds. Owner chose: rigid object of known volume first, then real dough; recordings come off the phone with `adb pull`. Next: analyse first recordings, then volume estimation in `rust/core`.

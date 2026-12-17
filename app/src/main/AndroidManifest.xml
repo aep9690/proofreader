@@ -2,6 +2,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- A camera and ARCore must be available: this app is useless without them. -->
+    <uses-feature android:name="android.hardware.camera" android:required="true" />
+    <uses-feature android:name="android.hardware.camera.ar" android:required="true" />
+    <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+
     <application
         android:name=".ProofreaderApp"
         android:allowBackup="false"
@@ -12,11 +18,15 @@
         android:theme="@style/Theme.Proofreader"
         tools:targetApi="37">
 
+        <!-- ARCore "required": Play Store / installer checks Google Play Services for AR. -->
+        <meta-data android:name="com.google.ar.core" android:value="required" />
+
         <!-- Lets Perfetto and the Android Studio / simpleperf profilers attach to release builds. -->
         <profileable android:shell="true" />
 
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

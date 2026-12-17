@@ -9,6 +9,9 @@ dependencies = [
     "proofreader-core",
 ]
 
+[project.scripts]
+proofreader-ply = "proofreader_analysis.cli:ply_main"
+
 [dependency-groups]
 dev = [
     "hypothesis>=6.173",

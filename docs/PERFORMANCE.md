@@ -53,8 +53,9 @@ representative results.
 
 - The UI thread only draws. Scans, fusion and model fits run on `Dispatchers.Default` (Kotlin
   coroutines), calling Rust.
-- StrictMode (debug builds) crashes on disk or network access from the UI thread, so such mistakes
-  show up during development.
+- StrictMode (debug builds) flashes the screen red and logs on disk or network access from the UI
+  thread, so such mistakes show up during development. (It does not crash the app: ARCore and the
+  GPU driver do some I/O on the main thread themselves.)
 - Compose recomposition: build with `./gradlew :app:assembleRelease -PcomposeReports` and read
   `app/build/compose-reports/` to see which composables cannot skip recomposition.
 

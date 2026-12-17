@@ -20,6 +20,20 @@ pub enum CoreError {
     /// No cell had valid depth in both grids, so there is nothing to measure.
     #[error("no cell has valid depth in both scans")]
     NoValidCells,
+    /// An image buffer is not a whole number of rows, or two images differ in size.
+    #[error("image of {len} pixels does not fit rows of width {width} (or sizes differ)")]
+    InvalidImageShape {
+        /// Pixels in the depth buffer.
+        len: usize,
+        /// Row width in pixels.
+        width: usize,
+    },
+    /// Camera intrinsics are not finite or have non-positive focal lengths.
+    #[error("invalid camera intrinsics")]
+    InvalidIntrinsics,
+    /// Camera pose has a zero or non-finite quaternion, or non-finite translation.
+    #[error("invalid camera pose")]
+    InvalidPose,
     /// A volume is zero, negative, infinite or NaN where a positive one is needed.
     #[error("volume must be finite and positive, got {0}")]
     InvalidVolume(f64),

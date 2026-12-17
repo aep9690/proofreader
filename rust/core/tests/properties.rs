@@ -65,3 +65,55 @@ proptest! {
         prop_assert!((p - (ratio - 1.0) * 100.0).abs() < 1e-6);
     }
 }
+
+mod geometry {
+    use proofreader_core::{Intrinsics, Pose, depth_to_world_points};
+    use proptest::prelude::*;
+
+    fn unit_quat() -> impl Strategy<Value = [f32; 4]> {
+        prop::array::uniform4(-1.0_f32..1.0)
+            .prop_filter("non-zero", |q| q.iter().map(|v| v * v).sum::<f32>() > 0.01)
+    }
+
+    proptest! {
+        /// A rigid transform preserves distances: the camera-to-point distance in the
+        /// world equals the length of the back-projected ray.
+        #[test]
+        fn rigid_transform_preserves_ray_length(
+            d in 100_u16..5000,
+            u in 0_usize..8,
+            v in 0_usize..6,
+            q in unit_quat(),
+            t in prop::array::uniform3(-5.0_f32..5.0),
+        ) {
+            let width = 8;
+            let mut depth = vec![0_u16; width * 6];
+            depth[v * width + u] = d;
+            let conf = vec![255_u8; depth.len()];
+            let k = Intrinsics { fx: 50.0, fy: 50.0, cx: 3.5, cy: 2.5 };
+            let pose = Pose { translation: t, rotation: q };
+            let pts = depth_to_world_points(&depth, &conf, width, &k, &pose, 0, 10.0).unwrap();
+            prop_assert_eq!(pts.len(), 1);
+            let z = f32::from(d) / 1000.0;
+            #[allow(clippy::cast_precision_loss)]
+            let (x, y) = ((u as f32 - 3.5) * z / 50.0, (v as f32 - 2.5) * z / 50.0);
+            let ray = (x * x + y * y + z * z).sqrt();
+            let p = pts[0];
+            let dist = ((p[0] - t[0]).powi(2) + (p[1] - t[1]).powi(2) + (p[2] - t[2]).powi(2)).sqrt();
+            prop_assert!((dist - ray).abs() < 1e-3 * ray.max(1.0));
+        }
+
+        #[test]
+        fn never_panics(
+            depth in prop::collection::vec(any::<u16>(), 0..64),
+            width in 0_usize..10,
+            fx in prop::num::f32::ANY,
+            q in prop::array::uniform4(prop::num::f32::ANY),
+        ) {
+            let conf = vec![255_u8; depth.len()];
+            let k = Intrinsics { fx, fy: 1.0, cx: 0.0, cy: 0.0 };
+            let pose = Pose { translation: [0.0; 3], rotation: q };
+            let _ = depth_to_world_points(&depth, &conf, width, &k, &pose, 0, 10.0);
+        }
+    }
+}
