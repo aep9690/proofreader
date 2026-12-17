@@ -191,8 +191,9 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
           COMMIT: ${{ github.sha }}
         run: |
-          apk=apk/release/app-release.apk
-          if [ ! -f "$apk" ]; then
+          # The artifact keeps its folder layout (apk/release/...), so search rather than guess.
+          apk=$(find apk -name app-release.apk -print -quit)
+          if [ -z "$apk" ]; then
             echo "::error::No signed release APK (app-release.apk). Are the signing secrets set?"
             exit 1
           fi
