@@ -79,8 +79,9 @@ export PATH=$JAVA_HOME/bin:$CARGO_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID
 Then, in the new terminal:
 
 ```sh
-sdkmanager --licenses                          # read and accept the SDK licences
-sdkmanager "platform-tools" "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370"
+# `android sdk` replaced `sdkmanager` in command-line tools 24. It shows the SDK licence terms on
+# first use; there is no separate --licenses step. --no-metrics turns off Google's usage metrics.
+android --no-metrics sdk install platform-tools platforms/android-37.2 build-tools/37.0.0 ndk/30.0.16248370
 cargo install --locked cargo-ndk cargo-deny
 ```
 
@@ -104,11 +105,12 @@ sudo apt install openjdk-21-jdk
 
 # Android command-line tools: download "Command line tools only" from
 # https://developer.android.com/studio#command-line-tools-only and unzip so that this path exists:
-#   ~/Android/Sdk/cmdline-tools/latest/bin/sdkmanager
+#   ~/Android/Sdk/cmdline-tools/latest/bin/android
 export ANDROID_HOME=~/Android/Sdk              # add to ~/.profile
 export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
-sdkmanager --licenses                          # read and accept the SDK licences
-sdkmanager "platform-tools" "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370"
+# `android sdk` replaced `sdkmanager` in command-line tools 24. It shows the SDK licence terms on
+# first use; there is no separate --licenses step. --no-metrics turns off Google's usage metrics.
+android --no-metrics sdk install platform-tools platforms/android-37.2 build-tools/37.0.0 ndk/30.0.16248370
 
 # Rust (rust/rust-toolchain.toml pins the exact version; rustup installs it on first use)
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
@@ -122,7 +124,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 
 - Java 21: `winget install EclipseAdoptium.Temurin.21.JDK`
 - Android command-line tools: unzip to `%LOCALAPPDATA%\Android\Sdk\cmdline-tools\latest`, set
-  `ANDROID_HOME` to `%LOCALAPPDATA%\Android\Sdk`, then run the same `sdkmanager` commands.
+  `ANDROID_HOME` to `%LOCALAPPDATA%\Android\Sdk`, then run the same `android sdk install` command.
 - Rust: `winget install Rustlang.Rustup`, then `cargo install --locked cargo-ndk cargo-deny`.
 - uv: `winget install astral-sh.uv`
 - Use `.\gradlew.bat` wherever this guide says `./gradlew`.
