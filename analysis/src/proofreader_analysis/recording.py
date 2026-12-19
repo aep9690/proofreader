@@ -2,12 +2,15 @@
 
 A recording is a folder::
 
-    meta.json        format version, device, depth image size
-    frames.csv       one row per frame: timestamps, camera pose, camera intrinsics
-    depth.u16        depth images, little-endian uint16 millimetres, frames back to back
-    confidence.u8    confidence images (0-255), same layout
+    meta.json          format version, device, depth image size; v2: notes and capture settings
+    frames.csv         one row per frame: timestamps, camera pose, camera intrinsics
+    depth.u16          raw depth images, little-endian uint16 millimetres, frames back to back
+    confidence.u8      confidence images (0-255), same layout
+    depth_smooth.u16   v2, depth mode "automatic" only: ARCore's smoothed depth, same layout
+    snap-NNNNNN.jpg    v2: camera image taken with frame NNNNNN, about once per second
 
-The binary files are memory-mapped, so loading a large recording is instant.
+The binary files are memory-mapped, so loading a large recording is instant. Version 1
+recordings load too; the v2-only fields are then absent (``smooth_mm`` is None).
 """
 
 from __future__ import annotations
@@ -21,11 +24,17 @@ import numpy as np
 import numpy.typing as npt
 import proofreader_core
 
-__all__ = ["FORMAT_VERSION", "Recording", "frame_points", "load_recording", "recording_points"]
+__all__ = [
+    "FORMAT_VERSION",
+    "Recording",
+    "frame_points",
+    "load_recording",
+    "recording_points",
+]
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
-FRAME_COLUMNS = (
+FRAME_COLUMNS_V1 = (
     "index",
     "frame_timestamp_ns",
     "depth_timestamp_ns",
@@ -44,6 +53,21 @@ FRAME_COLUMNS = (
     "image_height",
 )
 
+FRAME_COLUMNS = (
+    *FRAME_COLUMNS_V1[:3],
+    "smooth_timestamp_ns",
+    *FRAME_COLUMNS_V1[3:],
+    "tex_fx",
+    "tex_fy",
+    "tex_cx",
+    "tex_cy",
+    "tex_width",
+    "tex_height",
+    "snapshot",
+)
+
+_COLUMNS = {1: FRAME_COLUMNS_V1, 2: FRAME_COLUMNS}
+
 
 @dataclass(frozen=True)
 class Recording:
@@ -54,6 +78,7 @@ class Recording:
     frames: npt.NDArray[np.void]
     depth_mm: npt.NDArray[np.uint16]
     confidence: npt.NDArray[np.uint8]
+    smooth_mm: npt.NDArray[np.uint16] | None = None
 
     @property
     def width(self) -> int:
@@ -69,6 +94,19 @@ class Recording:
         """Return the number of complete frames."""
         return int(self.depth_mm.shape[0])
 
+    @property
+    def notes(self) -> str:
+        """Notes typed in the app (empty for version 1 recordings)."""
+        return str(self.meta.get("notes") or "")
+
+    def snapshot_path(self, i: int) -> Path | None:
+        """Camera image taken with frame ``i``, if there is one."""
+        names = self.frames.dtype.names or ()
+        if "snapshot" not in names or not int(self.frames[i]["snapshot"]):
+            return None
+        path = self.path / f"snap-{int(self.frames[i]['index']):06d}.jpg"
+        return path if path.exists() else None
+
 
 def load_recording(path: str | Path) -> Recording:
     """Load a recording folder.
@@ -79,28 +117,33 @@ def load_recording(path: str | Path) -> Recording:
     root = Path(path).expanduser()
     meta = json.loads((root / "meta.json").read_text(encoding="utf-8"))
     version = meta.get("format_version")
-    if version != FORMAT_VERSION:
-        msg = f"unsupported recording format {version!r} (expected {FORMAT_VERSION})"
+    if version not in _COLUMNS:
+        msg = f"unsupported recording format {version!r} (expected 1 to {FORMAT_VERSION})"
         raise ValueError(msg)
     width, height = int(meta["depth_width"]), int(meta["depth_height"])
 
     frames = np.genfromtxt(
         root / "frames.csv", delimiter=",", names=True, dtype=None, encoding="utf-8", ndmin=1
     )
-    if frames.dtype.names is None or tuple(frames.dtype.names) != FRAME_COLUMNS:
+    if frames.dtype.names is None or tuple(frames.dtype.names) != _COLUMNS[version]:
         msg = f"unexpected frames.csv columns: {frames.dtype.names}"
         raise ValueError(msg)
 
     pixels = width * height
     depth = np.memmap(root / "depth.u16", dtype="<u2", mode="r")
     conf = np.memmap(root / "confidence.u8", dtype=np.uint8, mode="r")
+    smooth_file = root / "depth_smooth.u16"
+    smooth = np.memmap(smooth_file, dtype="<u2", mode="r") if smooth_file.exists() else None
     n = min(len(frames), depth.size // pixels, conf.size // pixels)
+    if smooth is not None:
+        n = min(n, smooth.size // pixels)
     return Recording(
         path=root,
         meta=meta,
         frames=frames[:n],
         depth_mm=depth[: n * pixels].reshape(n, height, width),
         confidence=conf[: n * pixels].reshape(n, height, width),
+        smooth_mm=None if smooth is None else smooth[: n * pixels].reshape(n, height, width),
     )
 
 

@@ -7,24 +7,43 @@ import numpy as np
 import pytest
 
 from proofreader_analysis.cli import ply_main
-from proofreader_analysis.recording import FRAME_COLUMNS, frame_points, load_recording
+from proofreader_analysis.recording import (
+    FRAME_COLUMNS,
+    FRAME_COLUMNS_V1,
+    frame_points,
+    load_recording,
+)
 
 W, H = 8, 6
 
 
-def write_recording(root: Path, n: int, *, depth_mm: int = 500, extra_bytes: int = 0) -> Path:
+def write_recording(
+    root: Path, n: int, *, depth_mm: int = 500, extra_bytes: int = 0, version: int = 2
+) -> Path:
+    """Camera at (0, 0, 1) looking down -z, identity rotation; intrinsics for a 2x image."""
     root.mkdir()
-    (root / "meta.json").write_text(
-        json.dumps({"format_version": 1, "depth_width": W, "depth_height": H})
-    )
-    # Camera at (0, 0, 1) looking down -z, identity rotation; intrinsics for a 2x image.
-    rows = [",".join(FRAME_COLUMNS)]
-    rows += [f"{i},{i * 33},{i * 33},0,0,1,0,0,0,1,40,40,7,5,16,12" for i in range(n)]
+    meta: dict[str, object] = {"format_version": version, "depth_width": W, "depth_height": H}
+    if version == 2:
+        meta |= {"notes": "flat wall", "depth_mode": "automatic", "smooth_depth": True}
+    (root / "meta.json").write_text(json.dumps(meta))
+    if version == 1:
+        rows = [",".join(FRAME_COLUMNS_V1)]
+        rows += [f"{i},{i * 33},{i * 33},0,0,1,0,0,0,1,40,40,7,5,16,12" for i in range(n)]
+    else:
+        rows = [",".join(FRAME_COLUMNS)]
+        rows += [
+            f"{i},{i * 33},{i * 33},{i * 33},0,0,1,0,0,0,1,40,40,7,5,16,12,"
+            f"20,20,3.5,2.5,8,6,{int(i == 0)}"
+            for i in range(n)
+        ]
     (root / "frames.csv").write_text("\n".join(rows) + "\n")
     depth = np.full((n, H, W), depth_mm, dtype="<u2")
     depth[:, 0, 0] = 0  # one missing pixel per frame
     (root / "depth.u16").write_bytes(depth.tobytes() + b"\0" * extra_bytes)
     (root / "confidence.u8").write_bytes(np.full((n, H, W), 255, np.uint8).tobytes())
+    if version == 2:
+        (root / "depth_smooth.u16").write_bytes(np.full((n, H, W), depth_mm, "<u2").tobytes())
+        (root / "snap-000000.jpg").write_bytes(b"\xff\xd8\xff\xd9")
     return root
 
 
@@ -36,6 +55,24 @@ def test_load_and_backproject(tmp_path: Path) -> None:
     assert pts.shape == (W * H - 1, 3)
     # Flat surface 0.5 m in front of a camera at z = 1 looking down -z: world z = 0.5.
     np.testing.assert_allclose(pts[:, 2], 0.5, atol=1e-6)
+
+
+def test_version_2_extras(tmp_path: Path) -> None:
+    rec = load_recording(write_recording(tmp_path / "rec", 3))
+    assert rec.notes == "flat wall"
+    assert rec.smooth_mm is not None
+    assert rec.smooth_mm.shape == (3, H, W)
+    assert rec.snapshot_path(0) == rec.path / "snap-000000.jpg"
+    assert rec.snapshot_path(1) is None
+
+
+def test_loads_version_1(tmp_path: Path) -> None:
+    rec = load_recording(write_recording(tmp_path / "rec", 2, version=1))
+    assert len(rec) == 2
+    assert rec.smooth_mm is None
+    assert rec.notes == ""
+    assert rec.snapshot_path(0) is None
+    np.testing.assert_allclose(frame_points(rec, 0)[:, 2], 0.5, atol=1e-6)
 
 
 def test_truncated_recording_keeps_complete_frames(tmp_path: Path) -> None:

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -53,6 +54,7 @@ import io.github.aep9690.proofreader.CoreStatus
 import io.github.aep9690.proofreader.ProofreaderApp
 import io.github.aep9690.proofreader.ar.ArController
 import io.github.aep9690.proofreader.ar.ArStatus
+import io.github.aep9690.proofreader.ar.CaptureSettings
 import io.github.aep9690.proofreader.ar.DepthRenderer
 import io.github.aep9690.proofreader.recording.RecordingMeta
 import io.github.aep9690.proofreader.recording.RecordingSummary
@@ -67,16 +69,17 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val Black = Color(0xFF000000)
-private val White = Color(0xFFFFFFFF)
-private val Accent = Color(0xFFFF5A1F)
-private val Secondary = Color(0xFFA3A3A3)
-private val Divider = Color(0xFF3A3A3A)
+internal val Black = Color(0xFF000000)
+internal val White = Color(0xFFFFFFFF)
+internal val Accent = Color(0xFFFF5A1F)
+internal val Secondary = Color(0xFFA3A3A3)
+internal val Divider = Color(0xFF3A3A3A)
 private val OverlayScrim = Color(0x99000000)
 
 /**
- * Feasibility-spike screen: live camera with raw depth overlaid, Record/Stop, and the list
- * of saved recordings (pull them with `adb pull /sdcard/Download/Proofreader`).
+ * Feasibility-spike screen: live camera with raw depth overlaid, capture settings, notes,
+ * Record/Stop, and the list of saved recordings (pull them with
+ * `adb pull /sdcard/Download/Proofreader`).
  */
 @Composable
 fun SpikeScreen(
@@ -137,15 +140,55 @@ private class Capture(
     private val appScope = (activity.application as ProofreaderApp).appScope
     val controller = ArController(activity)
     val renderer = DepthRenderer { activity.display.rotation }
+    val glView = newGlView(activity, renderer)
     private val recordings = Recordings(activity.contentResolver)
 
     var problem by mutableStateOf<String?>(null)
+    val notes = TextFieldState()
+    var settings by mutableStateOf(CaptureSettings())
+        private set
     var recording by mutableStateOf(false)
         private set
     var showDepth by mutableStateOf(true)
         private set
     var saved by mutableStateOf(emptyList<RecordingSummary>())
         private set
+
+    /** Starts or resumes the camera. Lifecycle ON_RESUME. */
+    fun resume() {
+        problem =
+            when (val outcome = controller.resume()) {
+                is ArController.Outcome.Ready -> {
+                    renderer.session = outcome.session
+                    glView.onResume()
+                    null
+                }
+
+                is ArController.Outcome.Problem -> {
+                    outcome.message
+                }
+            }
+        settings = controller.settings
+        refresh()
+    }
+
+    /** Lifecycle ON_PAUSE: stops recording and the camera. */
+    fun pause() {
+        stop()
+        glView.onPause() // waits for the GL thread, so the session is no longer in use
+        controller.pause()
+    }
+
+    /** Switches capture settings: the camera restarts, which takes about a second. */
+    fun change(new: CaptureSettings) {
+        if (recording || controller.session == null) return
+        glView.onPause()
+        controller.pause()
+        val applied = controller.apply(new)
+        renderer.rebind = true
+        resume()
+        if (applied is ArController.Outcome.Problem) problem = applied.message
+    }
 
     fun refresh() {
         uiScope.launch { saved = withContext(Dispatchers.IO) { recordings.list() } }
@@ -164,6 +207,8 @@ private class Capture(
                 appVersion = BuildConfig.VERSION_NAME,
                 device = "${Build.MANUFACTURER} ${Build.MODEL}",
                 startedAt = Instant.now().toString(),
+                notes = notes.text.toString(),
+                settings = controller.settingsMeta(),
                 depthWidth = status.depthWidth,
                 depthHeight = status.depthHeight,
             )
@@ -177,7 +222,8 @@ private class Capture(
                     renderer.writer = writer
                 } else {
                     // Stopped while the files were being created: close them straight away.
-                    appScope.launch { finish(writer) }
+                    val finalNotes = notes.text.toString()
+                    appScope.launch { finish(writer, finalNotes) }
                 }
             }
         }
@@ -187,8 +233,9 @@ private class Capture(
         recording = false
         val writer = renderer.writer ?: return
         renderer.writer = null
+        val finalNotes = notes.text.toString()
         // App scope: the files are closed even if this screen is gone by then.
-        appScope.launch { finish(writer) }
+        appScope.launch { finish(writer, finalNotes) }
     }
 
     fun delete(r: RecordingSummary) {
@@ -198,8 +245,11 @@ private class Capture(
         }
     }
 
-    private suspend fun finish(writer: RecordingWriter) {
-        writer.finish()
+    private suspend fun finish(
+        writer: RecordingWriter,
+        finalNotes: String,
+    ) {
+        writer.finish(finalNotes)
         withContext(Dispatchers.Main) { refresh() }
     }
 
@@ -213,30 +263,11 @@ private fun DepthCapture(modifier: Modifier = Modifier) {
     val activity = LocalActivity.current ?: return
     val uiScope = rememberCoroutineScope()
     val capture = remember { Capture(activity, uiScope) }
-    val glView = remember { newGlView(activity, capture.renderer) }
     val status by capture.renderer.status.collectAsStateWithLifecycle()
 
     LifecycleEffects(
-        onResume = {
-            capture.problem =
-                when (val outcome = capture.controller.resume()) {
-                    is ArController.Outcome.Ready -> {
-                        capture.renderer.session = outcome.session
-                        glView.onResume()
-                        null
-                    }
-
-                    is ArController.Outcome.Problem -> {
-                        outcome.message
-                    }
-                }
-            capture.refresh()
-        },
-        onPause = {
-            capture.stop()
-            glView.onPause() // waits for the GL thread, so the session is no longer in use
-            capture.controller.pause()
-        },
+        onResume = capture::resume,
+        onPause = capture::pause,
         onDispose = {
             capture.renderer.session = null
             capture.controller.close()
@@ -250,10 +281,17 @@ private fun DepthCapture(modifier: Modifier = Modifier) {
                 .aspectRatio(CAMERA_ASPECT)
                 .border(1.dp, if (capture.recording) Accent else Divider),
         ) {
-            AndroidView(factory = { glView }, modifier = Modifier.fillMaxSize())
+            AndroidView(factory = { capture.glView }, modifier = Modifier.fillMaxSize())
             StatusOverlay(status, capture.problem, Modifier.padding(8.dp))
         }
         Controls(capture, status)
+        SettingsRow(
+            settings = capture.settings,
+            cameraConfigs = capture.controller.cameraConfigs,
+            enabled = !capture.recording && capture.controller.session != null,
+            onChange = capture::change,
+        )
+        NotesField(capture.notes)
         RecordingList(capture.saved, onDelete = capture::delete)
     }
 }
@@ -288,7 +326,7 @@ private const val GLES_VERSION = 3
 private const val COLOR_BITS = 8
 private const val DEPTH_BITS = 16
 
-private fun newGlView(
+internal fun newGlView(
     activity: Activity,
     renderer: DepthRenderer,
 ): GLSurfaceView =
