@@ -37,4 +37,4 @@ def scale_intrinsics(
     from_size: tuple[int, int],
     to_size: tuple[int, int],
 ) -> tuple[float, float, float, float]:
-    """Rescale (fx, fy, cx, cy) from one image size (width, height) to another."""
+    """Rescale (fx, fy, cx, cy) from one image size (width, height) to another (uniform scale, centre crop)."""
