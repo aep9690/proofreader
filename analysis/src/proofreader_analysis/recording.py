@@ -2,8 +2,10 @@
 
 A recording is a folder::
 
-    meta.json          format version, device, depth image size; v2: notes and capture settings
-    frames.csv         one row per frame: timestamps, camera pose, camera intrinsics
+    meta.json          format version, device, depth image size; v2: notes and capture settings;
+                       v3: barometer name
+    frames.csv         one row per frame: timestamps, camera pose, camera intrinsics;
+                       v3: air pressure (hPa, NaN without a barometer)
     depth.u16          raw depth images, little-endian uint16 millimetres, frames back to back
     confidence.u8      confidence images (0-255), same layout
     depth_smooth.u16   v2, depth mode "automatic" only: ARCore's smoothed depth, same layout
@@ -32,7 +34,7 @@ __all__ = [
     "recording_points",
 ]
 
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 
 FRAME_COLUMNS_V1 = (
     "index",
@@ -53,7 +55,7 @@ FRAME_COLUMNS_V1 = (
     "image_height",
 )
 
-FRAME_COLUMNS = (
+FRAME_COLUMNS_V2 = (
     *FRAME_COLUMNS_V1[:3],
     "smooth_timestamp_ns",
     *FRAME_COLUMNS_V1[3:],
@@ -66,7 +68,9 @@ FRAME_COLUMNS = (
     "snapshot",
 )
 
-_COLUMNS = {1: FRAME_COLUMNS_V1, 2: FRAME_COLUMNS}
+FRAME_COLUMNS = (*FRAME_COLUMNS_V2, "pressure_hpa")
+
+_COLUMNS = {1: FRAME_COLUMNS_V1, 2: FRAME_COLUMNS_V2, 3: FRAME_COLUMNS}
 
 
 @dataclass(frozen=True)
@@ -129,6 +133,9 @@ def load_recording(path: str | Path) -> Recording:
         msg = f"unexpected frames.csv columns: {frames.dtype.names}"
         raise ValueError(msg)
 
+    if "pressure_hpa" in frames.dtype.names:
+        frames = _float_column(frames, "pressure_hpa")
+
     pixels = width * height
     depth = np.memmap(root / "depth.u16", dtype="<u2", mode="r")
     conf = np.memmap(root / "confidence.u8", dtype=np.uint8, mode="r")
@@ -145,6 +152,21 @@ def load_recording(path: str | Path) -> Recording:
         confidence=conf[: n * pixels].reshape(n, height, width),
         smooth_mm=None if smooth is None else smooth[: n * pixels].reshape(n, height, width),
     )
+
+
+def _float_column(frames: npt.NDArray[np.void], name: str) -> npt.NDArray[np.void]:
+    """Make ``name`` float64.
+
+    NumPy reads a column with no values at all (no barometer) as bool; it becomes all NaN.
+    """
+    if frames.dtype[name] == np.float64:
+        return frames
+    names = frames.dtype.names or ()
+    dtype = np.dtype([(n, np.float64 if n == name else frames.dtype[n]) for n in names])
+    out = np.empty(frames.shape, dtype=dtype)
+    for n in names:
+        out[n] = np.nan if n == name else frames[n]
+    return out
 
 
 def frame_points(

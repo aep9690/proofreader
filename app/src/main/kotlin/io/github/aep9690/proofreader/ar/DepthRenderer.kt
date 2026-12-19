@@ -44,6 +44,8 @@ data class ArStatus(
  */
 class DepthRenderer(
     private val displayRotation: () -> Int,
+    /** Latest air pressure in hPa (NaN if none), stored with each recorded frame. */
+    private val pressureHpa: () -> Float = { Float.NaN },
 ) : GLSurfaceView.Renderer {
     /** Set by the UI thread. Swapped only while the GL thread is paused or between frames. */
     @Volatile var session: Session? = null
@@ -194,6 +196,7 @@ class DepthRenderer(
                 smoothDepth = smooth?.second,
                 smoothTimestampNs = smooth?.first ?: 0L,
                 snapshot = trace("Proofreader.snapshot") { snapshotIfDue(frame) },
+                pressureHpa = pressureHpa(),
             ),
         )
     }

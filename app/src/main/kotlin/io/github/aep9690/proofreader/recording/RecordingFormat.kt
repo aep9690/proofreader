@@ -10,7 +10,7 @@ import java.util.Locale
  * Pure functions only, so they run in JVM unit tests.
  */
 object RecordingFormat {
-    const val FORMAT_VERSION = 2
+    const val FORMAT_VERSION = 3
 
     const val META = "meta.json"
     const val FRAMES = "frames.csv"
@@ -50,6 +50,7 @@ object RecordingFormat {
             "tex_width",
             "tex_height",
             "snapshot",
+            "pressure_hpa",
         )
 
     val CSV_HEADER: String = FRAME_COLUMNS.joinToString(",", postfix = "\n")
@@ -69,6 +70,9 @@ object RecordingFormat {
             appendIntrinsics(frame.image)
             appendIntrinsics(frame.texture)
             append(',').append(if (frame.snapshot != null) 1 else 0)
+            // Empty (not "NaN") when there is no reading: unambiguous in any CSV reader.
+            append(',')
+            if (!frame.pressureHpa.isNaN()) append(frame.pressureHpa)
             append('\n')
         }
 
@@ -92,6 +96,7 @@ object RecordingFormat {
             field("camera", meta.settings.camera?.let(::cameraJson) ?: "null")
             field("smooth_depth", meta.settings.smoothDepth.toString())
             field("snapshot_interval_ms", SNAPSHOT_INTERVAL_MS.toString())
+            field("barometer", meta.barometer?.let(::jsonString) ?: "null")
             field("depth_width", meta.depthWidth.toString())
             field("depth_height", meta.depthHeight.toString())
             field("frame_count", meta.frameCount?.toString() ?: "null")
@@ -111,7 +116,8 @@ object RecordingFormat {
     private fun cameraJson(c: CameraInfo): String =
         """{"image_width": ${c.imageWidth}, "image_height": ${c.imageHeight}, """ +
             """"texture_width": ${c.textureWidth}, "texture_height": ${c.textureHeight}, """ +
-            """"fps_min": ${c.fpsMin}, "fps_max": ${c.fpsMax}, "depth_sensor": ${c.depthSensor}}"""
+            """"fps_min": ${c.fpsMin}, "fps_max": ${c.fpsMax}, "depth_sensor": ${c.depthSensor}, """ +
+            """"stereo": ${c.stereo}, "camera_id": ${jsonString(c.cameraId)}}"""
 
     /** JSON string literal with the escapes JSON requires. */
     fun jsonString(s: String): String =
@@ -230,6 +236,8 @@ class FrameRecord(
     val smoothDepth: ByteArray? = null,
     val smoothTimestampNs: Long = 0,
     val snapshot: Snapshot? = null,
+    /** Latest barometer reading, hPa; NaN if none. */
+    val pressureHpa: Float = Float.NaN,
 )
 
 /** The camera configuration ARCore is running (from `CameraConfig`). */
@@ -241,12 +249,17 @@ data class CameraInfo(
     val fpsMin: Int,
     val fpsMax: Int,
     val depthSensor: Boolean,
+    /** ARCore uses a second camera (stereo) for depth. */
+    val stereo: Boolean = false,
+    /** Camera2 id of the physical camera. */
+    val cameraId: String = "",
 ) {
     val label: String
         get() {
             val fps = if (fpsMin == fpsMax) "$fpsMax" else "$fpsMin–$fpsMax"
             val tof = if (depthSensor) " · depth sensor" else ""
-            return "$imageWidth×$imageHeight · tex $textureWidth×$textureHeight · $fps fps$tof"
+            val dual = if (stereo) " · stereo" else ""
+            return "$imageWidth×$imageHeight · tex $textureWidth×$textureHeight · $fps fps$tof$dual"
         }
 }
 
@@ -268,6 +281,8 @@ data class RecordingMeta(
     val startedAt: String,
     val notes: String,
     val settings: SettingsMeta,
+    /** Barometer name, or null if the phone has none. */
+    val barometer: String?,
     val depthWidth: Int,
     val depthHeight: Int,
     val frameCount: Int? = null,

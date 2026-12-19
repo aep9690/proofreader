@@ -10,6 +10,7 @@ class RecordingFormatTest {
     private fun frame(
         smooth: ByteArray? = null,
         snapshot: Snapshot? = null,
+        pressure: Float = Float.NaN,
     ) = FrameRecord(
         frameTimestampNs = 123,
         depthTimestampNs = 120,
@@ -22,6 +23,7 @@ class RecordingFormatTest {
         smoothDepth = smooth,
         smoothTimestampNs = 119,
         snapshot = snapshot,
+        pressureHpa = pressure,
     )
 
     private val settings = SettingsMeta("automatic", "auto", null, smoothDepth = true)
@@ -32,7 +34,7 @@ class RecordingFormatTest {
         assertEquals(RecordingFormat.FRAME_COLUMNS.size, row.trimEnd().split(',').size)
         assertEquals(
             "7,123,120,0,0.1,-0.2,1.5,0.0,0.0,0.0,1.0,1000.5,1001.0,960.0,720.25,1920,1440," +
-                "500.0,500.0,480.0,270.0,960,540,0\n",
+                "500.0,500.0,480.0,270.0,960,540,0,\n",
             row,
         )
     }
@@ -41,7 +43,7 @@ class RecordingFormatTest {
     fun csvRowMarksSmoothDepthAndSnapshot() {
         val row = RecordingFormat.csvRow(0, frame(ByteArray(2), Snapshot(emptyList(), 2, 2)))
         assertTrue(row.startsWith("0,123,120,119,"))
-        assertTrue(row.endsWith(",1\n"))
+        assertTrue(row.endsWith(",1,\n"))
     }
 
     @Test
@@ -49,14 +51,14 @@ class RecordingFormatTest {
         assertEquals(
             "index,frame_timestamp_ns,depth_timestamp_ns,smooth_timestamp_ns,tx,ty,tz,qx,qy,qz,qw," +
                 "fx,fy,cx,cy,image_width,image_height,tex_fx,tex_fy,tex_cx,tex_cy,tex_width,tex_height," +
-                "snapshot\n",
+                "snapshot,pressure_hpa\n",
             RecordingFormat.CSV_HEADER,
         )
     }
 
     @Test
     fun metaJsonHasVersionSettingsAndNullsWhileRecording() {
-        val camera = CameraInfo(640, 480, 1920, 1080, 30, 30, depthSensor = false)
+        val camera = CameraInfo(640, 480, 1920, 1080, 30, 30, depthSensor = false, cameraId = "0")
         val json =
             RecordingFormat.metaJson(
                 RecordingMeta(
@@ -65,19 +67,27 @@ class RecordingFormatTest {
                     "2026-12-17T07:00:00Z",
                     "box, 40 cm",
                     settings.copy(camera = camera),
+                    "Bosch BMP390",
                     160,
                     90,
                 ),
             )
-        assertTrue(json.contains(""""format_version": 2,"""))
+        assertTrue(json.contains(""""format_version": 3,"""))
+        assertTrue(json.contains(""""barometer": "Bosch BMP390","""))
+        assertTrue(json.contains(""""stereo": false, "camera_id": "0"}"""))
         assertTrue(json.contains(""""device": "Pixel \"11\" Pro","""))
         assertTrue(json.contains(""""notes": "box, 40 cm","""))
         assertTrue(json.contains(""""depth_mode": "automatic","""))
         assertTrue(json.contains(""""texture_width": 1920,"""))
-        assertTrue(json.contains(""""depth_sensor": false}"""))
+        assertTrue(json.contains(""""depth_sensor": false, """))
         assertTrue(json.contains(""""smooth_depth": true,"""))
         assertTrue(json.contains(""""frame_count": null,"""))
         assertTrue(json.endsWith(""""dropped_frames": null""" + "\n}\n"))
+    }
+
+    @Test
+    fun pressureIsWrittenWhenPresent() {
+        assertTrue(RecordingFormat.csvRow(0, frame(pressure = 1013.25f)).endsWith(",0,1013.25\n"))
     }
 
     @Test
