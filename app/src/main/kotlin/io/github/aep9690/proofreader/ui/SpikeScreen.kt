@@ -60,6 +60,7 @@ import io.github.aep9690.proofreader.recording.RecordingMeta
 import io.github.aep9690.proofreader.recording.RecordingSummary
 import io.github.aep9690.proofreader.recording.RecordingWriter
 import io.github.aep9690.proofreader.recording.Recordings
+import io.github.aep9690.proofreader.sensors.Barometer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -139,7 +140,8 @@ private class Capture(
 ) {
     private val appScope = (activity.application as ProofreaderApp).appScope
     val controller = ArController(activity)
-    val renderer = DepthRenderer { activity.display.rotation }
+    private val barometer = Barometer(activity)
+    val renderer = DepthRenderer({ activity.display.rotation }, { barometer.latestHpa })
     val glView = newGlView(activity, renderer)
     private val recordings = Recordings(activity.contentResolver)
 
@@ -156,6 +158,7 @@ private class Capture(
 
     /** Starts or resumes the camera. Lifecycle ON_RESUME. */
     fun resume() {
+        barometer.start()
         problem =
             when (val outcome = controller.resume()) {
                 is ArController.Outcome.Ready -> {
@@ -176,6 +179,7 @@ private class Capture(
     fun pause() {
         stop()
         glView.onPause() // waits for the GL thread, so the session is no longer in use
+        barometer.stop()
         controller.pause()
     }
 
@@ -209,6 +213,7 @@ private class Capture(
                 startedAt = Instant.now().toString(),
                 notes = notes.text.toString(),
                 settings = controller.settingsMeta(),
+                barometer = barometer.name,
                 depthWidth = status.depthWidth,
                 depthHeight = status.depthHeight,
             )

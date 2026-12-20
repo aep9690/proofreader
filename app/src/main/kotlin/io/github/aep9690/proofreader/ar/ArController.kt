@@ -156,6 +156,8 @@ class ArController(
                 fpsMin = c.fpsRange.lower,
                 fpsMax = c.fpsRange.upper,
                 depthSensor = c.depthSensorUsage == CameraConfig.DepthSensorUsage.REQUIRE_AND_USE,
+                stereo = c.stereoCameraUsage == CameraConfig.StereoCameraUsage.REQUIRE_AND_USE,
+                cameraId = c.cameraId,
             )
     }
 }
