@@ -56,7 +56,17 @@ def test_leaves_out_ready_marks_of_other_bakes(tmp_path: Path) -> None:
     assert bake.temperatures["dough"] == [(1, 30)]
 
 
-@pytest.mark.parametrize("text", ["", "[]", "{}", '{"ready_at": null}', '{"ready_at": "noon"}'])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "[]",
+        "{}",
+        '{"ready_at": null}',
+        '{"ready_at": "noon"}',
+        '{"ready_at": "2026-12-24T21:00"}',
+    ],
+)
 def test_rejects_a_damaged_ready_mark(tmp_path: Path, text: str) -> None:
     (tmp_path / "ready.json").write_text(text, encoding="utf-8")
     with pytest.raises(ValueError, match=r"."):

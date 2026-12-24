@@ -30,7 +30,9 @@ def load_ready(folder: Path) -> dict[str, Any] | None:
     if not (isinstance(ready, dict) and isinstance(ready.get("ready_at"), str)):
         msg = "ready.json has no time"
         raise ValueError(msg)
-    datetime.fromisoformat(ready["ready_at"])
+    if datetime.fromisoformat(ready["ready_at"]).tzinfo is None:
+        msg = "the time in ready.json has no time zone"
+        raise ValueError(msg)
     return ready
 
 

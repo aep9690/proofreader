@@ -49,6 +49,15 @@ class ScanFormTest {
     }
 
     @Test
+    fun recordingNeedsATypeAndValidNumbers() {
+        assertFalse(form.canRecord)
+        form.scanType = ScanType.RISING
+        assertTrue(form.canRecord)
+        form.doughF.setTextAndPlaceCursorAtEnd("7")
+        assertFalse(form.canRecord)
+    }
+
+    @Test
     fun puttingBackKeepsWhatWasTypedSince() {
         val putBack = form.takeMomentary()
         assertEquals("", form.doughF.text.toString())

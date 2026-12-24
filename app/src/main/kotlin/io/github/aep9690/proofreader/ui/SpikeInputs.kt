@@ -66,21 +66,25 @@ internal fun NumberField(
     valid: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier
-            .border(1.dp, if (valid) Divider else Accent)
-            .padding(horizontal = 8.dp, vertical = 5.dp),
-    ) {
-        BasicText(label, style = TextStyle(color = Secondary, fontSize = 11.sp), maxLines = 1)
-        BasicTextField(
-            state = state,
-            modifier = Modifier.fillMaxWidth(),
-            textStyle = TextStyle(color = White, fontSize = 14.sp),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            cursorBrush = SolidColor(Accent),
-            lineLimits = TextFieldLineLimits.SingleLine,
-        )
-    }
+    BasicTextField(
+        state = state,
+        modifier = modifier,
+        textStyle = TextStyle(color = White, fontSize = 14.sp),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        cursorBrush = SolidColor(Accent),
+        lineLimits = TextFieldLineLimits.SingleLine,
+        // The label and border are part of the field, so tapping them starts typing too.
+        decorator = { text ->
+            Column(
+                Modifier
+                    .border(1.dp, if (valid) Divider else Accent)
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+            ) {
+                BasicText(label, style = TextStyle(color = Secondary, fontSize = 11.sp), maxLines = 1)
+                Box(Modifier.fillMaxWidth()) { text() }
+            }
+        },
+    )
 }
 
 /** Free-text notes saved in the recording's meta.json (as they are when Stop is tapped). */

@@ -55,6 +55,9 @@ internal class ScanForm {
     val numbersValid: Boolean
         get() = isValidWeight(weight) && temperatureFields.all(::isValidTemperature)
 
+    /** An invalid number would be left out of this recording and stay on screen for the next. */
+    val canRecord: Boolean get() = scanType != null && numbersValid
+
     /**
      * Notes and temperatures belong to one moment; the scan type and weight usually carry over.
      * A temperature that couldn't be saved stays, so that it can be corrected.

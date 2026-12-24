@@ -445,9 +445,10 @@ private fun Controls(
                 when {
                     capture.recording -> "Stop"
                     capture.form.scanType == null -> "Pick a scan type"
+                    !capture.form.numbersValid -> "Check numbers"
                     else -> "Record"
                 },
-            enabled = capture.recording || (status.hasDepth && capture.cameraWorks && capture.form.scanType != null),
+            enabled = capture.recording || (status.hasDepth && capture.cameraWorks && capture.form.canRecord),
             filled = true,
             onClick = { if (capture.recording) capture.stop() else capture.start(status) },
             modifier = Modifier.weight(1f),

@@ -110,10 +110,10 @@ Don't use it on an empty bowl: there is no dough to find.
 ### When is it ready?
 
 ```sh
-uv run proofreader-rise --target 100 --check ~/Proofreader/{rec,ready}-20261224-*
+uv run proofreader-rise --target 100 --check ~/Proofreader/rec-20261224-15*
 ```
 
-Give it the recordings of one rise, and its `ready-…` folder if there is one. A ready mark
+Give it the recordings of one rise, and add its `ready-…` folder if there is one. A ready mark
 from before the first scan, or more than 12 hours after the last, is left out. It measures each, fits a growth curve
 (`rust/core/src/rise.rs`), and prints the rise now and when it reaches the target, with a likely
 range (8 in 10). "Never" means that some likely curves level off before the target. `--check` hides
