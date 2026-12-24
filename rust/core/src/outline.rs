@@ -1,6 +1,6 @@
 //! Finds the dough in a camera photo, starting from a point known to be on it.
 //!
-//! The photo is shrunk to at most 160 pixels on its longer side. Two colour models (small sets of Gaussians),
+//! The photo is shrunk to at most 160 pixels on its longer side (for any normal photo shape). Two colour models (small sets of Gaussians),
 //! one for the dough and one for everything else, label each pixel, and are then refitted to
 //! the result a few times. Colour counts more than brightness, which helps to keep shaded dough.
 //! The outline is the connected region around the starting point.
@@ -509,6 +509,8 @@ mod tests {
         let mask = dough_mask(&rgb, W, (0.28, 0.42)).unwrap().unwrap();
         let o = overlap(&mask, 200.0, 180.0, 90.0);
         assert!(o > 0.92, "overlap {o}");
+        // The middle of the spot, at 4 photo pixels per mask pixel.
+        assert!(mask.inside[53 * mask.width + 50]);
     }
 
     #[test]
