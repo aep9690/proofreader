@@ -206,6 +206,91 @@ pub fn center_distance_mm(depth_mm: &[u16], width: usize) -> Result<Option<u16>,
     Ok(Some(*centre.select_nth_unstable(middle).1))
 }
 
+/// ARCore's camera for a depth image: the GPU texture's intrinsics and size, which share the
+/// depth image's field of view (the CPU image's may not), and the frame's pose.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextureCamera {
+    /// Texture intrinsics, at `size`.
+    pub intrinsics: Intrinsics,
+    /// Texture width and height, pixels.
+    pub size: (u32, u32),
+    /// Camera-to-world pose.
+    pub pose: Pose,
+}
+
+/// Half-width of the window [`pixel_to_world`] takes its depth from, in depth pixels.
+const TAP_WINDOW: usize = 3;
+
+/// The world point seen at `(u, v)`, given as fractions (0 to 1) of the image's width and
+/// height. Its depth is the median of the valid pixels in a small window, so one bad pixel
+/// doesn't matter. `None` if the point is outside the image or has no depth around it.
+///
+/// # Errors
+/// [`CoreError::InvalidImageShape`], [`CoreError::InvalidIntrinsics`] or
+/// [`CoreError::InvalidPose`] for bad input.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)] // image sizes are far below 2^24, and u, v are checked to be in 0..1
+pub fn pixel_to_world(
+    depth_mm: &[u16],
+    width: usize,
+    (u, v): (f32, f32),
+    camera: &TextureCamera,
+) -> Result<Option<[f32; 3]>, CoreError> {
+    let bad_shape = CoreError::InvalidImageShape {
+        len: depth_mm.len(),
+        width,
+    };
+    if width == 0 || depth_mm.is_empty() || !depth_mm.len().is_multiple_of(width) {
+        return Err(bad_shape);
+    }
+    let height = depth_mm.len() / width;
+    let (Ok(w32), Ok(h32)) = (u32::try_from(width), u32::try_from(height)) else {
+        return Err(bad_shape);
+    };
+    if !((0.0..1.0).contains(&u) && (0.0..1.0).contains(&v)) {
+        return Ok(None);
+    }
+    let k = camera.intrinsics.scaled(camera.size, (w32, h32))?;
+    if !k.is_valid() {
+        return Err(CoreError::InvalidIntrinsics);
+    }
+    // Continuous pixel coordinates, with pixel centres at whole numbers.
+    let (x, y) = (u * width as f32 - 0.5, v * height as f32 - 0.5);
+    let (col, row) = ((u * width as f32) as usize, (v * height as f32) as usize);
+    let mut window: Vec<u16> = depth_mm
+        .chunks_exact(width)
+        .take(row + TAP_WINDOW + 1)
+        .skip(row.saturating_sub(TAP_WINDOW))
+        .flat_map(|r| {
+            r.iter()
+                .take(col + TAP_WINDOW + 1)
+                .skip(col.saturating_sub(TAP_WINDOW))
+        })
+        .copied()
+        .filter(|&d| d > 0)
+        .collect();
+    if window.is_empty() {
+        return Ok(None);
+    }
+    let middle = window.len() / 2;
+    let z = f32::from(*window.select_nth_unstable(middle).1) / 1000.0;
+    let p = [(x - k.cx) * z / k.fx, -(y - k.cy) * z / k.fy, -z];
+    camera.pose.transform(p).map(Some)
+}
+
+/// Whether a camera movement of `distance_m` in `dt_s` seconds is too fast to be a slow sweep:
+/// ARCore's position estimate jumped, or the phone was swung quickly. Both spoil a scan.
+///
+/// The limit is 5 cm plus 30 cm per second. In the 20 dough recordings of 2026-12-24 it
+/// flagged the five with jumps of 10 cm to 11 m and none of the others.
+#[must_use]
+pub fn is_tracking_jump(distance_m: f32, dt_s: f32) -> bool {
+    distance_m > 0.05 + 0.3 * dt_s.max(0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,6 +363,81 @@ mod tests {
         };
         let r = depth_to_world_points(&[1], &[0], 1, &K, &bad_pose, 0, 5.0);
         assert_eq!(r, Err(CoreError::InvalidPose));
+    }
+
+    #[allow(clippy::cast_precision_loss)] // small image sizes
+    fn tap_camera(size: (u32, u32), fx: f32) -> TextureCamera {
+        TextureCamera {
+            intrinsics: Intrinsics {
+                fx,
+                fy: fx,
+                cx: size.0 as f32 / 2.0 - 0.5,
+                cy: size.1 as f32 / 2.0 - 0.5,
+            },
+            size,
+            pose: IDENTITY,
+        }
+    }
+
+    #[test]
+    fn tap_finds_the_world_point() {
+        let depth = vec![400_u16; 160 * 90];
+        // f = 800 at 1280 wide: 100 depth pixels. The right edge is 80 pixels from the centre.
+        let cam = tap_camera((1280, 720), 800.0);
+        let p = pixel_to_world(&depth, 160, (0.5, 0.5), &cam)
+            .unwrap()
+            .unwrap();
+        assert_relative_eq!(p[0], 0.0, epsilon = 2e-3);
+        assert_relative_eq!(p[2], -0.4);
+        let p = pixel_to_world(&depth, 160, (0.75, 0.25), &cam)
+            .unwrap()
+            .unwrap();
+        assert_relative_eq!(p[0], 0.16, epsilon = 2e-3); // right of centre
+        assert_relative_eq!(p[1], 0.09, epsilon = 2e-3); // above centre
+    }
+
+    #[test]
+    fn tap_ignores_missing_and_odd_pixels() {
+        let mut depth = vec![0_u16; 160 * 90];
+        let cam = tap_camera((1280, 720), 800.0);
+        assert_eq!(pixel_to_world(&depth, 160, (0.5, 0.5), &cam), Ok(None));
+        for (i, mm) in [(0, 300), (1, 300), (2, 5000)] {
+            depth[45 * 160 + 79 + i] = mm;
+        }
+        let p = pixel_to_world(&depth, 160, (0.5, 0.5), &cam)
+            .unwrap()
+            .unwrap();
+        assert_relative_eq!(p[2], -0.3);
+    }
+
+    #[test]
+    fn tap_outside_or_on_bad_input() {
+        let cam = tap_camera((1280, 720), 800.0);
+        let depth = vec![400_u16; 160 * 90];
+        for uv in [(-0.1, 0.5), (0.5, 1.0), (f32::NAN, 0.5)] {
+            assert_eq!(pixel_to_world(&depth, 160, uv, &cam), Ok(None));
+        }
+        // The last pixels: the window must not run off the image.
+        assert!(
+            pixel_to_world(&depth, 160, (0.9999, 0.9999), &cam)
+                .unwrap()
+                .is_some()
+        );
+        let r = pixel_to_world(&depth[1..], 160, (0.5, 0.5), &cam);
+        assert!(matches!(r, Err(CoreError::InvalidImageShape { .. })));
+        let r = pixel_to_world(&depth, 160, (0.5, 0.5), &tap_camera((1280, 720), 0.0));
+        assert_eq!(r, Err(CoreError::InvalidIntrinsics));
+    }
+
+    #[test]
+    fn jumps_are_told_from_slow_sweeps() {
+        // (metres, seconds) between saved frames of real recordings.
+        for (d, dt) in [(0.42, 1.1), (1.06, 1.17), (0.11, 0.10), (10.66, 0.67)] {
+            assert!(is_tracking_jump(d, dt), "{d} m in {dt} s");
+        }
+        for (d, dt) in [(0.10, 0.73), (0.08, 0.43), (0.05, 0.10), (0.0, 0.0)] {
+            assert!(!is_tracking_jump(d, dt), "{d} m in {dt} s");
+        }
     }
 
     #[test]

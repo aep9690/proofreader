@@ -42,4 +42,21 @@ class BindingsTest {
         assertEquals(null, centerDistanceMm(byteArrayOf(0, 0), 1u))
         assertThrows(MeasureException.InvalidImageShape::class.java) { centerDistanceMm(byteArrayOf(1), 1u) }
     }
+
+    @Test
+    fun tapBecomesAWorldPoint() {
+        val pixel310mm = byteArrayOf(0x36, 0x01)
+        val depth = ByteArray(2 * 16 * 9) { pixel310mm[it % 2] }
+        val camera = TextureCamera(800f, 800f, 639.5f, 359.5f, 1280u, 720u, listOf(0f, 1f, 0f), listOf(0f, 0f, 0f, 1f))
+        val p = checkNotNull(pixelToWorld(depth, 16u, 0.5f, 0.5f, camera))
+        assertEquals(-0.31f, p.z, 1e-6f)
+        assertEquals(1f, p.y, 0.02f)
+        assertEquals(null, pixelToWorld(ByteArray(depth.size), 16u, 0.5f, 0.5f, camera))
+    }
+
+    @Test
+    fun trackingJump() {
+        assertTrue(isTrackingJump(1f, 1f))
+        assertTrue(!isTrackingJump(0.01f, 0.03f))
+    }
 }

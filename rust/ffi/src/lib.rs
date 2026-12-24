@@ -128,6 +128,12 @@ pub fn percent_rise(initial_m3: f64, volume_m3: f64) -> Result<f64, MeasureError
 #[uniffi::export]
 #[allow(clippy::needless_pass_by_value)] // uniffi passes owned values across the FFI
 pub fn center_distance_mm(depth: Vec<u8>, width: u32) -> Result<Option<u16>, MeasureError> {
+    let mm = depth_from_bytes(&depth, width)?;
+    Ok(proofreader_core::center_distance_mm(&mm, width as usize)?)
+}
+
+/// Little-endian `u16` pixels, as recorded, to numbers.
+fn depth_from_bytes(depth: &[u8], width: u32) -> Result<Vec<u16>, MeasureError> {
     let (pixels, rest) = depth.as_chunks::<2>();
     if !rest.is_empty() {
         return Err(MeasureError::InvalidImageShape {
@@ -135,6 +141,82 @@ pub fn center_distance_mm(depth: Vec<u8>, width: u32) -> Result<Option<u16>, Mea
             width: u64::from(width),
         });
     }
-    let mm: Vec<u16> = pixels.iter().map(|&b| u16::from_le_bytes(b)).collect();
-    Ok(proofreader_core::center_distance_mm(&mm, width as usize)?)
+    Ok(pixels.iter().map(|&b| u16::from_le_bytes(b)).collect())
+}
+
+/// See [`proofreader_core::TextureCamera`]. Take the intrinsics from ARCore's
+/// `camera.textureIntrinsics`, not `imageIntrinsics`.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TextureCamera {
+    /// Focal length x, pixels.
+    pub fx: f32,
+    /// Focal length y, pixels.
+    pub fy: f32,
+    /// Principal point x, pixels.
+    pub cx: f32,
+    /// Principal point y, pixels.
+    pub cy: f32,
+    /// Texture width, pixels.
+    pub width: u32,
+    /// Texture height, pixels.
+    pub height: u32,
+    /// Camera-to-world translation, metres: x, y, z.
+    pub translation: Vec<f32>,
+    /// Camera-to-world rotation quaternion: x, y, z, w.
+    pub rotation: Vec<f32>,
+}
+
+/// A point in ARCore's world frame, metres.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct WorldPoint {
+    /// Right.
+    pub x: f32,
+    /// Up.
+    pub y: f32,
+    /// Towards the viewer at the start of the session.
+    pub z: f32,
+}
+
+/// See [`proofreader_core::pixel_to_world`]. `depth` is little-endian `u16` millimetres.
+///
+/// # Errors
+/// See [`MeasureError`].
+#[uniffi::export]
+#[allow(clippy::needless_pass_by_value)] // uniffi passes owned values across the FFI
+pub fn pixel_to_world(
+    depth: Vec<u8>,
+    width: u32,
+    u: f32,
+    v: f32,
+    camera: TextureCamera,
+) -> Result<Option<WorldPoint>, MeasureError> {
+    let mm = depth_from_bytes(&depth, width)?;
+    let (Ok(translation), Ok(rotation)) = (
+        <[f32; 3]>::try_from(camera.translation),
+        <[f32; 4]>::try_from(camera.rotation),
+    ) else {
+        return Err(MeasureError::InvalidPose);
+    };
+    let cam = proofreader_core::TextureCamera {
+        intrinsics: proofreader_core::Intrinsics {
+            fx: camera.fx,
+            fy: camera.fy,
+            cx: camera.cx,
+            cy: camera.cy,
+        },
+        size: (camera.width, camera.height),
+        pose: proofreader_core::Pose {
+            translation,
+            rotation,
+        },
+    };
+    let point = proofreader_core::pixel_to_world(&mm, width as usize, (u, v), &cam)?;
+    Ok(point.map(|[x, y, z]| WorldPoint { x, y, z }))
+}
+
+/// See [`proofreader_core::is_tracking_jump`].
+#[uniffi::export]
+#[must_use]
+pub fn is_tracking_jump(distance_m: f32, dt_s: f32) -> bool {
+    proofreader_core::is_tracking_jump(distance_m, dt_s)
 }

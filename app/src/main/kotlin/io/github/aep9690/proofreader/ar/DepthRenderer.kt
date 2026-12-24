@@ -11,6 +11,7 @@ import com.google.ar.core.Frame
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.CameraNotAvailableException
+import com.google.ar.core.exceptions.NotTrackingException
 import com.google.ar.core.exceptions.NotYetAvailableException
 import com.google.ar.core.exceptions.ResourceExhaustedException
 import io.github.aep9690.proofreader.core.MeasureException
@@ -37,6 +38,12 @@ data class ArStatus(
     val distanceMm: Int? = null,
     val framesWritten: Int = 0,
     val framesDropped: Int = 0,
+    /** The user has marked the dough and ARCore still knows where it is. */
+    val doughMarked: Boolean = false,
+    /** The last tap was somewhere without depth. */
+    val tapMissed: Boolean = false,
+    /** The camera position jumped during this recording, which spoils it. */
+    val jumped: Boolean = false,
     /** Time since the current recording started; 0 when not recording. */
     val recordingSeconds: Int = 0,
     val error: String? = null,
@@ -63,6 +70,17 @@ class DepthRenderer(
 
     private val statusFlow = MutableStateFlow(ArStatus())
     val status: StateFlow<ArStatus> = statusFlow
+
+    /** The tapped spot on the dough. */
+    val dough = DoughMarker()
+    private val doughViewFlow = MutableStateFlow<ViewPoint?>(null)
+
+    /** Where the tapped spot is on the camera view, updated every frame; null if not visible. */
+    val doughOnView: StateFlow<ViewPoint?> = doughViewFlow
+
+    private val jumpWatch = JumpWatch()
+    private var jumped = false
+    private var tapMissed = false
 
     private var cameraTexture = 0
     private var depthTexture = 0
@@ -130,9 +148,12 @@ class DepthRenderer(
         if (rebound || frame.hasDisplayGeometryChanged() || frame.timestamp == 0L) {
             updateTexCoords(frame)
         }
-        val depth = trace("Proofreader.depth") { acquireDepth(frame) }
+        noteWriter()
+        if (jumpWatch.jumped(frame) && timedWriter != null) jumped = true
+        val depth = trace("Proofreader.depth") { acquireDepth(session, frame) }
         draw(depth != null)
         publishStatus(frame, depth)
+        doughViewFlow.value = dough.onView(frame.camera)
     }
 
     private class Depth(
@@ -144,26 +165,13 @@ class DepthRenderer(
     )
 
     /** Copies the latest raw depth and confidence images, uploads them, records if new. */
-    private fun acquireDepth(frame: Frame): Depth? {
-        val depth =
-            try {
-                frame.acquireRawDepthImage16Bits().use { d ->
-                    frame.acquireRawDepthConfidenceImage().use { c ->
-                        val dp = d.planes[0]
-                        val cp = c.planes[0]
-                        Depth(
-                            d.width,
-                            d.height,
-                            d.timestamp,
-                            RecordingFormat.packPlane(dp.buffer, dp.rowStride, d.width, d.height, DEPTH_BYTES),
-                            RecordingFormat.packPlane(cp.buffer, cp.rowStride, c.width, c.height, CONFIDENCE_BYTES),
-                        )
-                    }
-                }
-            } catch (_: NotYetAvailableException) {
-                return null
-            }
+    private fun acquireDepth(
+        session: Session,
+        frame: Frame,
+    ): Depth? {
+        val depth = copyDepth(frame) ?: return null
         upload(depth)
+        tapMissed = !dough.update(session, frame, depth.depth, depth.width) || (tapMissed && dough.world() == null)
         if (depth.timestampNs != lastDepthTimestamp) {
             lastDepthTimestamp = depth.timestampNs
             record(frame, depth)
@@ -191,6 +199,7 @@ class DepthRenderer(
                 confidence = depth.confidence,
                 snapshot = trace("Proofreader.snapshot") { snapshotIfDue(frame) },
                 pressureHpa = pressureHpa(),
+                dough = dough.world(),
             ),
         )
     }
@@ -281,6 +290,15 @@ class DepthRenderer(
         quadTexCoords.rewind()
     }
 
+    /** Restarts the timer and the jump warning when a recording starts. */
+    private fun noteWriter() {
+        val w = writer
+        if (w === timedWriter) return
+        timedWriter = w
+        recordingStartNs = System.nanoTime()
+        if (w != null) jumped = false
+    }
+
     private fun publishStatus(
         frame: Frame,
         depth: Depth?,
@@ -296,16 +314,15 @@ class DepthRenderer(
                 else -> "Tracking stopped"
             }
         val w = writer
-        if (w !== timedWriter) {
-            timedWriter = w
-            recordingStartNs = now
-        }
         statusFlow.value =
             ArStatus(
                 tracking = tracking,
                 depthWidth = depth?.width ?: statusFlow.value.depthWidth,
                 depthHeight = depth?.height ?: statusFlow.value.depthHeight,
                 distanceMm = depth?.let { distance(it) },
+                doughMarked = dough.world() != null,
+                tapMissed = tapMissed,
+                jumped = jumped,
                 framesWritten = w?.framesWritten ?: 0,
                 framesDropped = w?.framesDropped ?: 0,
                 recordingSeconds = if (w == null) 0 else ((now - recordingStartNs) / NS_PER_S).toInt(),
@@ -330,6 +347,28 @@ class DepthRenderer(
                 null
             } catch (_: LinkageError) {
                 null
+            }
+
+        /** The latest raw depth and confidence images, or null if ARCore has none. */
+        fun copyDepth(frame: Frame): Depth? =
+            try {
+                frame.acquireRawDepthImage16Bits().use { d ->
+                    frame.acquireRawDepthConfidenceImage().use { c ->
+                        val dp = d.planes[0]
+                        val cp = c.planes[0]
+                        Depth(
+                            d.width,
+                            d.height,
+                            d.timestamp,
+                            RecordingFormat.packPlane(dp.buffer, dp.rowStride, d.width, d.height, DEPTH_BYTES),
+                            RecordingFormat.packPlane(cp.buffer, cp.rowStride, c.width, c.height, CONFIDENCE_BYTES),
+                        )
+                    }
+                }
+            } catch (_: NotYetAvailableException) {
+                null
+            } catch (_: NotTrackingException) {
+                null // documented for lost tracking
             }
 
         fun configureTexture(

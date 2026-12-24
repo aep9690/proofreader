@@ -18,8 +18,9 @@ real dough.
 3. **Open Proofreader.** Allow the camera. Point at the box from about 25–40 cm away and move the
    phone slowly sideways until the status says *Tracking* and the depth overlay appears:
    orange = near, white = middle, blue = far (1.5 m and beyond); no tint = no depth.
-4. **Type notes** (object, distance, motion, anything unusual). They are saved with the recording
-   and can be edited until you tap Stop.
+4. **Pick the scan type** (Record stays off until you do) and **tap the object** on the camera
+   image. A ring stays on that spot; if it drifts off, tracking went wrong and the sweep should be
+   redone. Weight, temperature and notes are optional and can be edited until you tap Stop.
 5. **Tap Record**, then walk the phone slowly once around the box at about 45° above the table,
    keeping the box in view: about 30 seconds. **Tap Stop.**
 6. Repeat a few times: different distances, speeds, and with and without the placemat.
@@ -50,8 +51,14 @@ Use an opaque, matte bowl if possible: depth often sees through clear glass to t
 
 Two recordings back to back show how repeatable the measurement is. Each is **one slow circle,
 about 30 seconds**, with the cover off, some counter in view, and your shadow off the dough.
-The overlay shows the distance (25–40 cm is good) and the seconds recorded. Say in the notes what
-the recording is (*empty bowl*, *start of rise*); the time is saved automatically.
+The overlay shows the distance (25–40 cm is good) and the seconds recorded, and warns if tracking
+jumped; redo that sweep. For each recording:
+
+- Pick the scan type: *Empty bowl*, *Start*, *Rising*, *Done* or *Other*. It stays selected for the
+  next recording, so change it as the rise goes on. The time is saved automatically.
+- Tap the middle of the dough once, so the analysis knows where it is.
+- Enter the dough weight (kept for the next recording) and, if you measured it, the dough's
+  temperature in °F (saved as °C, cleared after each recording).
 
 ## Getting recordings off the phone
 
@@ -95,20 +102,20 @@ rec.snapshot_path(0)      # camera image for frame 0, if one was taken then
 pts = frame_points(rec, 0)  # (N, 3) world points from frame 0, via the Rust core
 ```
 
-## Recording format (version 3)
+## Recording format (version 4)
 
 A folder per recording:
 
 | File | Contents |
 | --- | --- |
-| `meta.json` | `format_version`, `app_version`, `device`, `started_at` (UTC), `notes`, `depth_mode` (`automatic` / `raw_depth_only`), `focus_mode` (`auto` / `fixed`), `camera` (`image_width`, `image_height`, `texture_width`, `texture_height`, `fps_min`, `fps_max`, `depth_sensor`, `stereo`, `camera_id`), `smooth_depth`, `snapshot_interval_ms`, `barometer` (sensor name, `null` if none), `depth_width`, `depth_height`, `frame_count`, `dropped_frames` (the last two are `null` if the app stopped before finishing; the frames saved up to about a second before that still load) |
-| `frames.csv` | One row per saved frame: `index`, `frame_timestamp_ns`, `depth_timestamp_ns`, `smooth_timestamp_ns` (0 = none; always 0 since smoothed depth was dropped), camera-to-world pose `tx, ty, tz` (metres) and `qx, qy, qz, qw`, CPU-image intrinsics `fx, fy, cx, cy` with the `image_width, image_height` they refer to, GPU-texture intrinsics `tex_fx, tex_fy, tex_cx, tex_cy, tex_width, tex_height`, `snapshot` (1 if `snap-<index>.jpg` exists), and `pressure_hpa` (latest barometer reading in hPa; empty if none) |
+| `meta.json` | `format_version`, `app_version`, `device`, `started_at` (UTC), `scan_type` (`empty_bowl`, `start_of_rise`, `rising`, `end_of_rise`, `other`), `notes`, `dough_weight_g` and `dough_temp_c` (`null` if not given), `depth_mode` (`automatic` / `raw_depth_only`), `focus_mode` (`auto` / `fixed`), `camera` (`image_width`, `image_height`, `texture_width`, `texture_height`, `fps_min`, `fps_max`, `depth_sensor`, `stereo`, `camera_id`), `smooth_depth`, `snapshot_interval_ms`, `barometer` (sensor name, `null` if none), `depth_width`, `depth_height`, `frame_count`, `dropped_frames` (the last two are `null` if the app stopped before finishing; the frames saved up to about a second before that still load) |
+| `frames.csv` | One row per saved frame: `index`, `frame_timestamp_ns`, `depth_timestamp_ns`, `smooth_timestamp_ns` (0 = none; always 0 since smoothed depth was dropped), camera-to-world pose `tx, ty, tz` (metres) and `qx, qy, qz, qw`, CPU-image intrinsics `fx, fy, cx, cy` with the `image_width, image_height` they refer to, GPU-texture intrinsics `tex_fx, tex_fy, tex_cx, tex_cy, tex_width, tex_height`, `snapshot` (1 if `snap-<index>.jpg` exists), and `pressure_hpa` (latest barometer reading in hPa; empty if none), `dough_x, dough_y, dough_z` (the tapped spot on the dough in the world frame, metres; empty if not marked or lost) |
 | `depth.u16` | Raw depth images back to back, `depth_height` × `depth_width` each, little-endian uint16 **millimetres**, 0 = no measurement |
 | `confidence.u8` | Matching confidence images, uint8, 0 (none) to 255 (high) |
 | `depth_smooth.u16` | Only if `smooth_depth` (older app builds): ARCore's smoothed depth, same layout; all zeros for a frame without it |
 | `snap-NNNNNN.jpg` | Camera (CPU) image taken with frame NNNNNN, about once per second, in the sensor's landscape orientation |
 
-Versions 1 and 2 (earlier app builds) lack the later fields and files; the Python loader reads all three.
+Versions 1 to 3 (earlier app builds) lack the later fields and files; the Python loader reads all four.
 
 Conventions (ARCore's): the pose is the physical camera's, in the sensor's native (landscape)
 orientation, with OpenGL axes (+x right, +y up, −z forward). Scale the texture intrinsics
