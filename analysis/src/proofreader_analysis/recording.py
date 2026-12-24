@@ -3,9 +3,10 @@
 A recording is a folder::
 
     meta.json          format version, device, depth image size; v2: notes and capture settings;
-                       v3: barometer name
+                       v3: barometer name; v4: scan type, dough weight and temperature
     frames.csv         one row per frame: timestamps, camera pose, camera intrinsics;
-                       v3: air pressure (hPa, NaN without a barometer)
+                       v3: air pressure (hPa, NaN without a barometer);
+                       v4: the tapped spot on the dough (world metres, NaN if not marked)
     depth.u16          raw depth images, little-endian uint16 millimetres, frames back to back
     confidence.u8      confidence images (0-255), same layout
     depth_smooth.u16   v2, depth mode "automatic" only: ARCore's smoothed depth, same layout
@@ -34,7 +35,7 @@ __all__ = [
     "recording_points",
 ]
 
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
 
 FRAME_COLUMNS_V1 = (
     "index",
@@ -68,9 +69,11 @@ FRAME_COLUMNS_V2 = (
     "snapshot",
 )
 
-FRAME_COLUMNS = (*FRAME_COLUMNS_V2, "pressure_hpa")
+FRAME_COLUMNS_V3 = (*FRAME_COLUMNS_V2, "pressure_hpa")
 
-_COLUMNS = {1: FRAME_COLUMNS_V1, 2: FRAME_COLUMNS_V2, 3: FRAME_COLUMNS}
+FRAME_COLUMNS = (*FRAME_COLUMNS_V3, "dough_x", "dough_y", "dough_z")
+
+_COLUMNS = {1: FRAME_COLUMNS_V1, 2: FRAME_COLUMNS_V2, 3: FRAME_COLUMNS_V3, 4: FRAME_COLUMNS}
 
 
 @dataclass(frozen=True)
@@ -103,6 +106,18 @@ class Recording:
         """Notes typed in the app (empty for version 1 recordings)."""
         return str(self.meta.get("notes") or "")
 
+    @property
+    def scan_type(self) -> str | None:
+        """``empty_bowl``, ``start_of_rise``, ``rising``, ``end_of_rise`` or ``other`` (v4)."""
+        value = self.meta.get("scan_type")
+        return None if value is None else str(value)
+
+    def dough_points(self) -> npt.NDArray[np.float64] | None:
+        """Return the spot the user tapped on the dough, per frame (N x 3, NaN where unknown)."""
+        if "dough_x" not in (self.frames.dtype.names or ()):
+            return None
+        return np.column_stack([self.frames[c] for c in ("dough_x", "dough_y", "dough_z")])
+
     def snapshot_path(self, i: int) -> Path | None:
         """Camera image taken with frame ``i``, if there is one."""
         names = self.frames.dtype.names or ()
@@ -116,7 +131,8 @@ def load_recording(path: str | Path) -> Recording:
     """Load a recording folder.
 
     Tolerates a recording cut short (app killed mid-write): only frames present in
-    all three files are kept.
+    all three files are kept, and a half-written last CSV line is ignored. Raises
+    ``ValueError`` if no frame was saved at all.
     """
     root = Path(path).expanduser()
     meta = json.loads((root / "meta.json").read_text(encoding="utf-8"))
@@ -126,15 +142,19 @@ def load_recording(path: str | Path) -> Recording:
         raise ValueError(msg)
     width, height = int(meta["depth_width"]), int(meta["depth_height"])
 
-    frames = np.genfromtxt(
-        root / "frames.csv", delimiter=",", names=True, dtype=None, encoding="utf-8", ndmin=1
-    )
+    lines = (root / "frames.csv").read_text(encoding="utf-8").splitlines(keepends=True)
+    lines = [line for line in lines if line.endswith("\n")]
+    if len(lines) < 2:  # header plus one frame
+        msg = f"no complete frame in {root / 'frames.csv'}"
+        raise ValueError(msg)
+    frames = np.genfromtxt(lines, delimiter=",", names=True, dtype=None, encoding="utf-8", ndmin=1)
     if frames.dtype.names is None or tuple(frames.dtype.names) != _COLUMNS[version]:
         msg = f"unexpected frames.csv columns: {frames.dtype.names}"
         raise ValueError(msg)
 
-    if "pressure_hpa" in frames.dtype.names:
-        frames = _float_column(frames, "pressure_hpa")
+    for name in ("pressure_hpa", "dough_x", "dough_y", "dough_z"):
+        if name in frames.dtype.names:
+            frames = _float_column(frames, name)
 
     pixels = width * height
     depth = np.memmap(root / "depth.u16", dtype="<u2", mode="r")
@@ -157,7 +177,7 @@ def load_recording(path: str | Path) -> Recording:
 def _float_column(frames: npt.NDArray[np.void], name: str) -> npt.NDArray[np.void]:
     """Make ``name`` float64.
 
-    NumPy reads a column with no values at all (no barometer) as bool; it becomes all NaN.
+    NumPy reads a column with no values at all (say, no barometer) as bool; it becomes all NaN.
     """
     if frames.dtype[name] == np.float64:
         return frames
@@ -169,22 +189,39 @@ def _float_column(frames: npt.NDArray[np.void], name: str) -> npt.NDArray[np.voi
     return out
 
 
+def _depth_intrinsics(rec: Recording, i: int) -> tuple[float, float, float, float]:
+    """Intrinsics (fx, fy, cx, cy) of frame ``i``'s depth image.
+
+    The depth image has the field of view of the GPU camera texture, not of the CPU image,
+    and the two can be cropped differently. Version 1 has only the CPU image's intrinsics;
+    those recordings used a 4:3 image, for which the centre crop is right.
+    """
+    f = rec.frames[i]
+    has_texture = "tex_fx" in (rec.frames.dtype.names or ())
+    prefix, size = ("tex_", "tex") if has_texture else ("", "image")
+    return proofreader_core.scale_intrinsics(
+        (
+            float(f[f"{prefix}fx"]),
+            float(f[f"{prefix}fy"]),
+            float(f[f"{prefix}cx"]),
+            float(f[f"{prefix}cy"]),
+        ),
+        (int(f[f"{size}_width"]), int(f[f"{size}_height"])),
+        (rec.width, rec.height),
+    )
+
+
 def frame_points(
     rec: Recording, i: int, *, min_confidence: int = 128, max_depth_m: float = 1.5
 ) -> npt.NDArray[np.float32]:
     """World-frame points (N x 3, metres) from frame ``i``, via the Rust core."""
     f = rec.frames[i]
-    k = proofreader_core.scale_intrinsics(
-        (float(f["fx"]), float(f["fy"]), float(f["cx"]), float(f["cy"])),
-        (int(f["image_width"]), int(f["image_height"])),
-        (rec.width, rec.height),
-    )
     pose = tuple(float(f[c]) for c in ("tx", "ty", "tz", "qx", "qy", "qz", "qw"))
     packed = proofreader_core.depth_to_world_points(
         np.ascontiguousarray(rec.depth_mm[i]),
         np.ascontiguousarray(rec.confidence[i]),
         rec.width,
-        k,
+        _depth_intrinsics(rec, i),
         (pose[0], pose[1], pose[2], pose[3], pose[4], pose[5], pose[6]),
         min_confidence,
         max_depth_m,

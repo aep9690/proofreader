@@ -7,10 +7,12 @@ license = "MIT"
 dependencies = [
     "numpy>=2.5",
     "proofreader-core",
+    "simplejpeg>=1.10.1",
 ]
 
 [project.scripts]
 proofreader-ply = "proofreader_analysis.cli:ply_main"
+proofreader-volume = "proofreader_analysis.cli:volume_main"
 
 [dependency-groups]
 dev = [
@@ -60,6 +62,10 @@ ignore = ["D203", "D213", "PLR2004"]
 strict = true
 warn_unreachable = true
 files = ["src", "tests"]
+
+[[tool.mypy.overrides]]
+module = "simplejpeg"
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

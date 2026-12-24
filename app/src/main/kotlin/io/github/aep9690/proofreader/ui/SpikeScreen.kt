@@ -8,9 +8,11 @@ import android.os.Build
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,12 +22,14 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -37,7 +41,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -54,17 +62,23 @@ import io.github.aep9690.proofreader.CoreStatus
 import io.github.aep9690.proofreader.ProofreaderApp
 import io.github.aep9690.proofreader.ar.ArController
 import io.github.aep9690.proofreader.ar.ArStatus
-import io.github.aep9690.proofreader.ar.CaptureSettings
 import io.github.aep9690.proofreader.ar.DepthRenderer
+import io.github.aep9690.proofreader.recording.MediaStoreFiles
 import io.github.aep9690.proofreader.recording.RecordingMeta
 import io.github.aep9690.proofreader.recording.RecordingSummary
 import io.github.aep9690.proofreader.recording.RecordingWriter
 import io.github.aep9690.proofreader.recording.Recordings
+import io.github.aep9690.proofreader.recording.ScanDetails
+import io.github.aep9690.proofreader.recording.ScanInput
+import io.github.aep9690.proofreader.recording.ScanType
 import io.github.aep9690.proofreader.sensors.Barometer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -78,7 +92,7 @@ internal val Divider = Color(0xFF3A3A3A)
 private val OverlayScrim = Color(0x99000000)
 
 /**
- * Feasibility-spike screen: live camera with raw depth overlaid, capture settings, notes,
+ * Feasibility-spike screen: live camera with raw depth overlaid, scanning hints, notes,
  * Record/Stop, and the list of saved recordings (pull them with
  * `adb pull /sdcard/Download/Proofreader`).
  */
@@ -110,7 +124,7 @@ fun SpikeScreen(
         }
         Spacer(Modifier.height(12.dp))
         if (hasCamera) {
-            DepthCapture(Modifier.fillMaxWidth())
+            DepthCapture(Modifier.fillMaxSize())
         } else {
             BasicText(
                 "Proofreader needs the camera to measure dough. Tap to allow.",
@@ -145,21 +159,31 @@ private class Capture(
     val glView = newGlView(activity, renderer)
     private val recordings = Recordings(activity.contentResolver)
 
-    var problem by mutableStateOf<String?>(null)
+    /** Why the camera can't run; recording is impossible meanwhile. */
+    private var cameraProblem by mutableStateOf<String?>(null)
+
+    /** What went wrong with saving. Stays until the next recording starts. */
+    private var storageProblem by mutableStateOf<String?>(null)
+    val problem: String? get() = cameraProblem ?: storageProblem
+    val cameraWorks: Boolean get() = cameraProblem == null
     val notes = TextFieldState()
-    var settings by mutableStateOf(CaptureSettings())
-        private set
+    val weight = TextFieldState()
+    val tempF = TextFieldState()
+    var scanType by mutableStateOf<ScanType?>(null)
     var recording by mutableStateOf(false)
         private set
     var showDepth by mutableStateOf(true)
         private set
+
+    /** Counts starts, so files created late are matched to the recording they belong to. */
+    private var generation = 0
     var saved by mutableStateOf(emptyList<RecordingSummary>())
         private set
 
     /** Starts or resumes the camera. Lifecycle ON_RESUME. */
     fun resume() {
         barometer.start()
-        problem =
+        cameraProblem =
             when (val outcome = controller.resume()) {
                 is ArController.Outcome.Ready -> {
                     renderer.session = outcome.session
@@ -171,7 +195,6 @@ private class Capture(
                     outcome.message
                 }
             }
-        settings = controller.settings
         refresh()
     }
 
@@ -183,82 +206,145 @@ private class Capture(
         controller.pause()
     }
 
-    /** Switches capture settings: the camera restarts, which takes about a second. */
-    fun change(new: CaptureSettings) {
-        if (recording || controller.session == null) return
-        glView.onPause()
-        controller.pause()
-        val applied = controller.apply(new)
-        renderer.rebind = true
-        resume()
-        if (applied is ArController.Outcome.Problem) problem = applied.message
+    fun refresh() {
+        uiScope.launch {
+            storage("Could not recover an unfinished recording") {
+                recoverOnce.withLock {
+                    if (!recovered) recordings.recoverUnfinished()
+                    recovered = true
+                }
+            }
+            storage("Could not list the recordings") { recordings.list() }?.let { saved = it }
+        }
     }
 
-    fun refresh() {
-        uiScope.launch { saved = withContext(Dispatchers.IO) { recordings.list() } }
-    }
+    /** Runs [work] off the main thread; if storage fails, shows [what] and returns null. */
+    private suspend fun <T : Any> storage(
+        what: String,
+        work: suspend () -> T,
+    ): T? =
+        try {
+            withContext(Dispatchers.IO) { work() }
+        } catch (e: IOException) {
+            storageProblem = "$what: ${e.message}"
+            null
+        }
 
     fun toggleDepth() {
         showDepth = !showDepth
         renderer.showDepth = showDepth
     }
 
+    /** The details as typed now; weight and temperature don't apply to an empty bowl. */
+    private fun details(type: ScanType): ScanDetails {
+        val dough = type != ScanType.EMPTY_BOWL
+        return ScanDetails(
+            type = type,
+            notes = notes.text.toString(),
+            doughWeightG = if (dough) ScanInput.weightG(weight.text.toString()) else null,
+            doughTempC = if (dough) ScanInput.fahrenheitToC(tempF.text.toString()) else null,
+        )
+    }
+
     fun start(status: ArStatus) {
-        if (recording) return
+        val type = scanType
+        if (recording || type == null) return
         recording = true
+        storageProblem = null
+        val mine = ++generation
         val meta =
             RecordingMeta(
                 appVersion = BuildConfig.VERSION_NAME,
                 device = "${Build.MANUFACTURER} ${Build.MODEL}",
                 startedAt = Instant.now().toString(),
-                notes = notes.text.toString(),
+                details = details(type),
                 settings = controller.settingsMeta(),
                 barometer = barometer.name,
                 depthWidth = status.depthWidth,
                 depthHeight = status.depthHeight,
             )
-        val name = "rec-" + LocalDateTime.now().format(NAME_FORMAT)
+        val files = MediaStoreFiles(activity.contentResolver, newName(mine))
         appScope.launch {
-            // Creating MediaStore entries is disk I/O: keep it off the main thread.
             val writer =
-                withContext(Dispatchers.IO) { RecordingWriter.start(activity.contentResolver, name, meta, appScope) }
+                try {
+                    // Creating MediaStore entries is disk I/O: keep it off the main thread.
+                    withContext(Dispatchers.IO) {
+                        // Recovery must not see this recording's files, which are pending too.
+                        recoverOnce.withLock { recovered = true }
+                        RecordingWriter.start(files, meta, appScope)
+                    }
+                } catch (e: IOException) {
+                    startFailed(mine, e)
+                    return@launch
+                }
             withContext(Dispatchers.Main) {
-                if (recording) {
+                if (recording && mine == generation) {
                     renderer.writer = writer
                 } else {
                     // Stopped while the files were being created: close them straight away.
-                    val finalNotes = notes.text.toString()
-                    appScope.launch { finish(writer, finalNotes) }
+                    val final = details(scanType ?: type)
+                    appScope.launch { finish(writer, final) }
                 }
             }
         }
+    }
+
+    private suspend fun startFailed(
+        mine: Int,
+        e: Exception,
+    ) = withContext(Dispatchers.Main) {
+        if (mine == generation) recording = false
+        storageProblem = "Could not start recording: ${e.message}"
     }
 
     fun stop() {
         recording = false
         val writer = renderer.writer ?: return
         renderer.writer = null
-        val finalNotes = notes.text.toString()
+        renderer.dough.clear()
+        val final = scanType?.let(::details) ?: writer.startDetails
+        // Notes and temperature belong to one scan; the type and weight usually carry over.
+        // After a storage error they were not saved, so they stay on screen.
+        if (writer.error == null) {
+            notes.clearText()
+            tempF.clearText()
+        }
         // App scope: the files are closed even if this screen is gone by then.
-        appScope.launch { finish(writer, finalNotes) }
+        appScope.launch { finish(writer, final) }
     }
 
     fun delete(r: RecordingSummary) {
         uiScope.launch {
-            withContext(Dispatchers.IO) { recordings.delete(r) }
+            storage("Could not delete ${r.name}") { recordings.delete(r) }
             refresh()
         }
     }
 
     private suspend fun finish(
         writer: RecordingWriter,
-        finalNotes: String,
+        details: ScanDetails,
     ) {
-        writer.finish(finalNotes)
-        withContext(Dispatchers.Main) { refresh() }
+        writer.finish(details)
+        withContext(Dispatchers.Main) {
+            writer.error?.let { storageProblem = "Recording may be incomplete: ${it.message}" }
+            refresh()
+        }
     }
 
     companion object {
+        /** Guards [recovered]: unfinished recordings are recovered once per process. */
+        val recoverOnce = Mutex()
+        var recovered = false
+        private var lastName = ""
+
+        /** A folder name from the time, never the same as the one before: two folders would mix. */
+        fun newName(number: Int): String {
+            val time = "rec-" + LocalDateTime.now().format(NAME_FORMAT)
+            val name = if (lastName.startsWith(time)) "$time-$number" else time
+            lastName = name
+            return name
+        }
+
         val NAME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT)
     }
 }
@@ -279,25 +365,60 @@ private fun DepthCapture(modifier: Modifier = Modifier) {
         },
     )
 
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Takes the space the controls leave, so they stay visible above the keyboard.
+        CameraView(
+            capture,
+            status,
             Modifier
-                .fillMaxWidth()
-                .aspectRatio(CAMERA_ASPECT)
-                .border(1.dp, if (capture.recording) Accent else Divider),
-        ) {
-            AndroidView(factory = { capture.glView }, modifier = Modifier.fillMaxSize())
-            StatusOverlay(status, capture.problem, Modifier.padding(8.dp))
-        }
-        Controls(capture, status)
-        SettingsRow(
-            settings = capture.settings,
-            cameraConfigs = capture.controller.cameraConfigs,
-            enabled = !capture.recording && capture.controller.session != null,
-            onChange = capture::change,
+                .weight(1f, fill = false)
+                .align(Alignment.CenterHorizontally),
         )
+        Controls(capture, status)
+        ScanTypeRow(capture.scanType, onSelect = { capture.scanType = it })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val weight = capture.weight.text.toString()
+            val temp = capture.tempF.text.toString()
+            NumberField(
+                capture.weight,
+                "Dough weight, g",
+                valid = weight.isEmpty() || ScanInput.weightG(weight) != null,
+                Modifier.weight(1f),
+            )
+            NumberField(
+                capture.tempF,
+                "Dough temp, °F",
+                valid = temp.isEmpty() || ScanInput.fahrenheitToC(temp) != null,
+                Modifier.weight(1f),
+            )
+        }
         NotesField(capture.notes)
-        RecordingList(capture.saved, onDelete = capture::delete)
+        RecordingList(capture.saved, onDelete = capture::delete, Modifier.heightIn(max = 96.dp))
+    }
+}
+
+/** The live camera image. Tap the dough to mark it; a ring then stays on that spot. */
+@Composable
+private fun CameraView(
+    capture: Capture,
+    status: ArStatus,
+    modifier: Modifier = Modifier,
+) {
+    val spot = capture.renderer.doughOnView.collectAsStateWithLifecycle()
+    Box(
+        modifier
+            .aspectRatio(CAMERA_ASPECT)
+            .clipToBounds()
+            .border(1.dp, if (capture.recording) Accent else Divider)
+            .pointerInput(capture) { detectTapGestures { capture.renderer.dough.tap(it.x, it.y) } },
+    ) {
+        AndroidView(factory = { capture.glView }, modifier = Modifier.fillMaxSize())
+        Canvas(Modifier.fillMaxSize()) {
+            // Read here, not above: only the drawing repeats as the spot moves.
+            val p = spot.value ?: return@Canvas
+            drawCircle(Accent, 18.dp.toPx(), Offset(p.x * size.width, p.y * size.height), style = Stroke(3.dp.toPx()))
+        }
+        StatusOverlay(status, capture.problem, Modifier.padding(8.dp))
     }
 }
 
@@ -309,8 +430,13 @@ private fun Controls(
 ) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         PillButton(
-            text = if (capture.recording) "Stop" else "Record",
-            enabled = capture.recording || (status.hasDepth && capture.problem == null),
+            text =
+                when {
+                    capture.recording -> "Stop"
+                    capture.scanType == null -> "Pick a scan type"
+                    else -> "Record"
+                },
+            enabled = capture.recording || (status.hasDepth && capture.cameraWorks && capture.scanType != null),
             filled = true,
             onClick = { if (capture.recording) capture.stop() else capture.start(status) },
             modifier = Modifier.weight(1f),
@@ -342,6 +468,7 @@ internal fun newGlView(
         setRenderer(renderer)
         renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         setWillNotDraw(false)
+        keepScreenOn = true // a screen timeout would end the recording
     }
 
 @Composable
@@ -372,6 +499,23 @@ private fun LifecycleEffects(
     }
 }
 
+/** Tells the user how to hold the phone, from the distance to what it points at. */
+private fun distanceHint(distanceMm: Int?): String =
+    when {
+        distanceMm == null -> "No distance: point at the dough"
+        distanceMm < MIN_DISTANCE_MM -> "${distanceMm / MM_PER_CM} cm: move back"
+        distanceMm > MAX_DISTANCE_MM -> "${distanceMm / MM_PER_CM} cm: move closer"
+        else -> "${distanceMm / MM_PER_CM} cm: good"
+    }
+
+// Depth-from-motion fails below about 20 cm, and noise grows with distance (docs/SPIKE.md).
+private const val MIN_DISTANCE_MM = 250
+private const val MAX_DISTANCE_MM = 400
+private const val MM_PER_CM = 10
+
+/** One slow circle around the bowl. Shorter sweeps gave unreliable volumes. */
+private const val SWEEP_SECONDS = 30
+
 @Composable
 private fun StatusOverlay(
     status: ArStatus,
@@ -385,13 +529,18 @@ private fun StatusOverlay(
             add(status.tracking)
             add(
                 if (status.hasDepth) {
-                    "Depth ${status.depthWidth}×${status.depthHeight}"
+                    distanceHint(status.distanceMm)
                 } else {
                     "Waiting for depth… move slowly"
                 },
             )
+            if (status.jumped) add("Tracking jumped: stop and redo this sweep, more slowly")
+            when {
+                status.tapMissed -> add("No depth there: tap the dough again")
+                status.hasDepth && !status.doughMarked -> add("Tap the dough to mark it")
+            }
             if (status.framesWritten > 0 || status.framesDropped > 0) {
-                add("Recorded ${status.framesWritten} frames, dropped ${status.framesDropped}")
+                add("${status.recordingSeconds} s of about $SWEEP_SECONDS · dropped ${status.framesDropped}")
             }
         }
     Column(
@@ -399,7 +548,7 @@ private fun StatusOverlay(
             .background(OverlayScrim)
             .padding(6.dp),
     ) {
-        lines.forEach { BasicText(it, style = TextStyle(color = White, fontSize = 12.sp)) }
+        lines.forEach { BasicText(it, style = TextStyle(color = White, fontSize = 16.sp)) }
     }
 }
 
