@@ -21,9 +21,10 @@ pub struct Intrinsics {
 }
 
 impl Intrinsics {
-    /// The same camera seen at another resolution: ARCore reports intrinsics for
-    /// the CPU camera image, while the depth image is smaller and may have another
-    /// aspect ratio (on the Pixel 11 Pro: 640×480 camera image, 160×90 depth).
+    /// The same camera seen at another resolution. For ARCore depth images, start from
+    /// the GPU **texture** intrinsics: depth has the texture's field of view. The CPU
+    /// image may be cropped differently (a 1280×720 image with a 640×480 texture and
+    /// 160×120 depth), and a crop can't be undone from its intrinsics.
     ///
     /// Pixels stay square: the image is scaled uniformly until it covers `to`, and the
     /// excess is cropped equally from both sides (a centre crop). With equal aspect

@@ -66,6 +66,15 @@ def test_load_and_backproject(tmp_path: Path) -> None:
     np.testing.assert_allclose(pts[:, 2], 0.5, atol=1e-6)
 
 
+def test_backprojection_uses_texture_intrinsics(tmp_path: Path) -> None:
+    root = write_recording(tmp_path / "rec", 1)
+    expected = frame_points(load_recording(root), 0)
+    # A 16:9 CPU image cropped from the 4:3 sensor, while the texture and depth stay 4:3.
+    csv = root / "frames.csv"
+    csv.write_text(csv.read_text().replace(",40,40,7,5,16,12,", ",80,80,15.5,8.5,32,18,"))
+    np.testing.assert_allclose(frame_points(load_recording(root), 0), expected, atol=1e-6)
+
+
 def test_version_2_extras(tmp_path: Path) -> None:
     rec = load_recording(write_recording(tmp_path / "rec", 3))
     assert rec.notes == "flat wall"
