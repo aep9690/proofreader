@@ -117,6 +117,22 @@ def test_truncated_recording_keeps_complete_frames(tmp_path: Path) -> None:
     assert len(load_recording(root)) == 2
 
 
+def test_half_written_csv_line_is_ignored(tmp_path: Path) -> None:
+    root = write_recording(tmp_path / "rec", 3)
+    csv = root / "frames.csv"
+    csv.write_text(csv.read_text()[:-20])
+    assert len(load_recording(root)) == 2
+
+
+@pytest.mark.parametrize("keep_lines", [0, 1])
+def test_recording_without_frames_is_rejected(tmp_path: Path, keep_lines: int) -> None:
+    root = write_recording(tmp_path / "rec", 3)
+    csv = root / "frames.csv"
+    csv.write_text("".join(csv.read_text().splitlines(keepends=True)[:keep_lines]))
+    with pytest.raises(ValueError, match="no complete frame"):
+        load_recording(root)
+
+
 def test_rejects_unknown_format(tmp_path: Path) -> None:
     root = write_recording(tmp_path / "rec", 1)
     (root / "meta.json").write_text(json.dumps({"format_version": 99}))
