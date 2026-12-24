@@ -34,6 +34,7 @@ const MAX_GAP_M: f32 = 0.05;
 const MIN_LEVEL: f32 = 0.96;
 const RANSAC_ROUNDS: usize = 300;
 const RANSAC_POINTS: usize = 20_000;
+const REFITS: usize = 50;
 
 /// A point is dough if at least this share of the photos showing it agree...
 const VOTE_SHARE: f32 = 0.6;
@@ -65,7 +66,8 @@ pub struct DoughVolume {
     /// Volume between the dough's surface and the counter, m³.
     pub volume_m3: f64,
     /// The volume from only the first and only the second half of the sweep; 0 if a half
-    /// doesn't show enough. A large difference means a poor scan.
+    /// doesn't show enough. A large difference means a poor scan, but a small one doesn't prove
+    /// the volume right: both halves use the same counter plane, photos and cluster.
     pub half_volumes_m3: [f64; 2],
     /// Counter area under the dough, m².
     pub footprint_m2: f64,
@@ -189,16 +191,19 @@ impl DoughScan {
             return Err(CoreError::NoCounter);
         }
         let map = HeightMap::new(&points, spot).ok_or(CoreError::NoDough)?;
+        // Heights are perpendicular to the counter but the squares are level, so they cover more
+        // counter than their own size if it is tilted.
+        let tilt = f64::from(1.0 / counter.level);
         let half = |second: bool| {
             let part = dough.iter().filter(|(s, _)| *s == second);
             let part: Vec<[f32; 3]> = part.map(|&(_, p)| p).collect();
-            HeightMap::new(&part, spot).map_or(0.0, |m| m.volume())
+            HeightMap::new(&part, spot).map_or(0.0, |m| m.volume() * tilt)
         };
         let top = heights.len() * 98 / 100;
         Ok(DoughVolume {
-            volume_m3: map.volume(),
+            volume_m3: map.volume() * tilt,
             half_volumes_m3: [half(false), half(true)],
-            footprint_m2: map.area(),
+            footprint_m2: map.area() * tilt,
             height_m: f64::from(*heights.select_nth_unstable_by(top, f32::total_cmp).1),
             filled: map.filled,
             points,
@@ -276,9 +281,16 @@ impl Plane {
         if count < sample.len() / 20 || count < 50 {
             return None;
         }
-        for _ in 0..3 {
+        // Refit until it settles: the result must not depend on which three points won.
+        for _ in 0..REFITS {
             let near = sample.iter().filter(|p| plane.height(p).abs() < 0.012);
-            plane = Self::least_squares(near.copied())?;
+            let next = Self::least_squares(near.copied())?;
+            let moved = (next.height(&spot) - plane.height(&spot)).abs();
+            let turned = (next.a - plane.a).hypot(next.b - plane.b);
+            plane = next;
+            if moved < 1e-6 && turned < 1e-6 {
+                break;
+            }
         }
         Some(plane)
     }
@@ -515,11 +527,11 @@ mod tests {
             let p = cam.pose.transform(ahead).unwrap();
             let d = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
             let mut t = (COUNTER_Y - o[1]) / d[1];
-            // A box beside the dough, as clutter.
-            let side = (0.2 - o[0]) / d[0];
+            // A low red wall touching the dough, as clutter.
+            let side = (R + 0.003 - o[0]) / d[0];
             let y = o[1] + side * d[1] - COUNTER_Y;
             let mut colour = None;
-            if side > 0.0 && side < t && y < 0.15 {
+            if side > 0.0 && side < t && y < 0.03 {
                 t = side;
                 colour = Some([150, 30, 30]);
             }
@@ -570,6 +582,93 @@ mod tests {
         }
         assert!(v.filled < 0.05, "filled {}", v.filled);
         assert!(v.points.iter().all(|p| p[0].hypot(p[2]) < R + 0.01));
+    }
+
+    #[test]
+    fn halves_are_the_first_and_second_part_of_the_sweep() {
+        let mut scan = sweep(true);
+        let first = scan.ends[7];
+        scan.points.truncate(first);
+        for end in &mut scan.ends[8..] {
+            *end = first;
+        }
+        let [a, b] = scan.measure().unwrap().half_volumes_m3;
+        assert!(a > 5e-4 && b == 0.0, "{a} {b}");
+    }
+
+    #[test]
+    fn a_tilted_counter_gives_the_same_volume() {
+        let level = sweep(true);
+        let mut tilted = level.clone();
+        let (sin, cos) = 14_f32.to_radians().sin_cos();
+        let turn = |[x, y, z]: [f32; 3]| [cos * x - sin * y, sin * x + cos * y, z];
+        for p in &mut tilted.points {
+            *p = turn(*p);
+        }
+        tilted.spot = turn(level.spot);
+        let (qs, qc) = 7_f32.to_radians().sin_cos();
+        for (camera, _) in &mut tilted.photos {
+            let [x, y, z, w] = camera.pose.rotation;
+            camera.pose.translation = turn(camera.pose.translation);
+            // (0, 0, qs, qc) times the camera's quaternion.
+            camera.pose.rotation = [
+                qc * x - qs * y,
+                qc * y + qs * x,
+                qc * z + qs * w,
+                qc * w - qs * z,
+            ];
+        }
+        let (a, b) = (level.measure().unwrap(), tilted.measure().unwrap());
+        assert_relative_eq!(a.volume_m3, b.volume_m3, max_relative = 0.015);
+    }
+
+    #[test]
+    fn keeps_only_the_cluster_at_the_spot() {
+        let lump = |x: f32| {
+            (0..4000_u16).map(move |i| {
+                let at = |n: u16| f32::from(n) * 0.002;
+                (false, [x + at(i % 20), at(i / 20 % 10), at(i / 200)])
+            })
+        };
+        let points: Vec<_> = lump(0.0).chain(lump(0.15)).collect();
+        let kept = cluster_at(&points, [0.01, 0.01, 0.01]);
+        assert_eq!(kept.len(), 4000);
+        assert!(kept.iter().all(|(_, p)| p[0] < 0.1));
+    }
+
+    #[test]
+    fn holes_are_filled_from_around_them() {
+        let mut points = Vec::new();
+        for i in 0..40_u8 {
+            for j in 0..40_u8 {
+                let hole = (15..25).contains(&i) && (15..25).contains(&j);
+                if !hole {
+                    let at = |n: u8| f32::from(n) * 0.0025 - 0.05 + 0.001;
+                    points.push([at(i), 0.05, at(j)]);
+                }
+            }
+        }
+        let map = HeightMap::new(&points, [0.0; 3]).unwrap();
+        assert_relative_eq!(map.volume(), 0.1 * 0.1 * 0.05, max_relative = 1e-4);
+        assert!(map.filled > 0.05, "filled {}", map.filled);
+    }
+
+    #[test]
+    fn plane_is_under_the_spot_and_measures_perpendicular() {
+        let mut points = Vec::new();
+        for i in 0..80_u8 {
+            for j in 0..80_u8 {
+                let (x, z) = (f32::from(i) * 0.005, f32::from(j) * 0.005);
+                points.push([x, 0.4, z]); // a shelf above, with more points
+                if i < 40 {
+                    points.push([x, 0.25 * x, z]);
+                }
+            }
+        }
+        let plane = Plane::fit(&points, [0.1, 0.1, 0.1]).unwrap();
+        assert_relative_eq!(plane.a, 0.25, epsilon = 1e-3);
+        let above = plane.height(&[0.0, 1.0, 0.0]);
+        assert_relative_eq!(above, 0.25_f32.atan().cos(), epsilon = 1e-3);
     }
 
     #[test]

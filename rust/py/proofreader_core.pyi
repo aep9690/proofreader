@@ -63,7 +63,10 @@ class DoughVolume:
     def volume_m3(self) -> float: ...
     @property
     def half_volumes_m3(self) -> tuple[float, float]:
-        """From only the first and only the second half of the sweep (0 if not enough)."""
+        """From only the first and only the second half of the sweep (0 if not enough).
+
+        Both use the same counter plane and photos, so agreement doesn't prove the volume right.
+        """
     @property
     def footprint_m2(self) -> float: ...
     @property

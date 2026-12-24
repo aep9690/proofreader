@@ -70,6 +70,13 @@ def test_measures_dough_with_and_without_a_tap(tmp_path: Path, tap: str) -> None
     assert dough.height_m == pytest.approx(TOP, abs=0.005)
 
 
+def test_skips_a_damaged_photo(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = write_sweep(tmp_path / "rec")
+    (root / "snap-000003.jpg").write_bytes(b"")
+    assert measure_dough(load_recording(root)).volume_m3 > 1e-3
+    assert "skipping snap-000003.jpg" in capsys.readouterr().out
+
+
 def test_uses_the_longest_part_without_a_jump(tmp_path: Path) -> None:
     rec = load_recording(write_sweep(tmp_path / "rec"))
     rec.frames["tx"][:5] += 3

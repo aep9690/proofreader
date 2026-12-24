@@ -81,7 +81,11 @@ def measure_dough(rec: Recording) -> DoughVolume:
         )
         photo = rec.snapshot_path(i)
         if photo is not None:
-            rgb = simplejpeg.decode_jpeg(photo.read_bytes(), "RGB")
+            try:
+                rgb = simplejpeg.decode_jpeg(photo.read_bytes(), "RGB")
+            except ValueError as e:
+                print(f"{rec.path.name}: skipping {photo.name}: {e}")
+                continue
             intrinsics, _, pose = _view(rec, i, "", "image")
             size = (rgb.shape[1], rgb.shape[0])
             scan.add_photo(rgb.reshape(-1), rgb.shape[1], intrinsics, size, pose)

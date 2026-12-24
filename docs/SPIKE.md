@@ -91,7 +91,9 @@ uv run proofreader-volume ~/Proofreader/rec-* --ply clouds
 ```
 
 This finds the dough in each recording and prints its volume, height, and the volume from each half
-of the sweep. If the halves differ much, don't trust the scan. `--ply` also saves the dough's points.
+of the sweep. If the halves differ much, don't trust the scan. (They share
+the counter plane and the photos, and a sweep that didn't go all the way round can agree too, so
+agreement isn't proof.) `--ply` also saves the dough's points.
 How it works (`rust/core/src/scan.rs`): fit a plane to the counter near the dough and drop what is
 close to it; keep points inside the dough's outline in at least 60 % of the photos that show them;
 keep the connected cluster at the dough; then add up the median height in 5 mm squares.
