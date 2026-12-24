@@ -17,7 +17,7 @@ import numpy as np
 from proofreader_analysis.dough import measure_dough
 from proofreader_analysis.ply import write_ply
 from proofreader_analysis.recording import load_recording, recording_points
-from proofreader_analysis.rise import Bake
+from proofreader_analysis.rise import Bake, load_ready
 
 
 def ply_main(argv: list[str] | None = None) -> int:
@@ -82,7 +82,9 @@ def rise_main(argv: list[str] | None = None) -> int:
         prog="proofreader-rise",
         description="Fit a growth curve to the recordings of one rise and predict when it is done.",
     )
-    parser.add_argument("recordings", type=Path, nargs="+", help="recordings of the same dough")
+    parser.add_argument(
+        "recordings", type=Path, nargs="+", help="recordings (and ready marks) of the same dough"
+    )
     parser.add_argument("--target", type=float, default=100, help="target rise, %% (default 100)")
     parser.add_argument(
         "--check",
@@ -91,9 +93,13 @@ def rise_main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    recs = []
+    recs, marks = [], []
     for folder in args.recordings:
         try:
+            ready = load_ready(folder)
+            if ready is not None:
+                marks.append(ready)
+                continue
             rec = load_recording(folder)
             recs.append((datetime.fromisoformat(str(rec.meta["started_at"])), rec))
         except (OSError, ValueError, KeyError) as e:
@@ -115,12 +121,22 @@ def rise_main(argv: list[str] | None = None) -> int:
         print("no recording could be measured")
         return 1
 
+    ready_at = [bake.add_ready(m) for m in marks]
     now = bake.volumes[-1][0]
     est = bake.estimate(args.target / 100, now)
     low, middle, high = (100 * r for r in est.rise)
     print(f"\nrise at {now * 60:.0f} min: {middle:.0f}% (likely {low:.0f} to {high:.0f}%)")
     print(f"target {args.target:.0f}%: {_when(est.target_time_h)}")
     print(f"chance of ever reaching it: {est.target_chance:.0%}")
+    for hours in ready_at:
+        if hours < 0:
+            print("a ready mark is from before the first scan: ignored")
+            continue
+        rise = bake.estimate(args.target / 100, hours).rise
+        low, middle, high = (100 * r for r in rise)
+        print(
+            f"judged ready at {hours * 60:.0f} min: {middle:.0f}% (likely {low:.0f} to {high:.0f}%)"
+        )
     if args.check:
         _check(bake)
     return 0

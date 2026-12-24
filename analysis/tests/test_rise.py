@@ -50,7 +50,16 @@ def test_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Non
     first = recorded(tmp_path / "first", "20:00:00", scan_type="start_of_rise")
     bowl = recorded(tmp_path / "bowl", "19:00:00", scan_type="empty_bowl")
     # Given out of order: the recording times count.
-    paths = [str(later), str(bowl), str(first), str(tmp_path / "missing")]
+    ready = tmp_path / "ready"
+    ready.mkdir()
+    (ready / "ready.json").write_text(
+        '{"ready_at": "2026-12-24T21:00:00Z", "ambient_temp_c": 24.0, "dough_temp_c": null}',
+        encoding="utf-8",
+    )
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "ready.json").touch()
+    paths = [str(p) for p in (later, bowl, ready, first, broken, tmp_path / "missing")]
     assert rise_main([*paths, "--check"]) == 0
     out = capsys.readouterr().out
     assert "missing: skipped" in out
@@ -59,4 +68,6 @@ def test_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Non
     assert "bowl" not in out
     assert "target 100%: at" in out
     assert "check: the last scan" in out
+    assert "judged ready at 60 min" in out
+    assert "broken: skipped" in out
     assert rise_main([str(tmp_path / "missing")]) == 1

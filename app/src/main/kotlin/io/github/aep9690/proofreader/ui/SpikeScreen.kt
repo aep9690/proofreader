@@ -28,8 +28,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -64,13 +62,13 @@ import io.github.aep9690.proofreader.ar.ArController
 import io.github.aep9690.proofreader.ar.ArStatus
 import io.github.aep9690.proofreader.ar.DepthRenderer
 import io.github.aep9690.proofreader.recording.MediaStoreFiles
+import io.github.aep9690.proofreader.recording.RecordingFormat
 import io.github.aep9690.proofreader.recording.RecordingMeta
 import io.github.aep9690.proofreader.recording.RecordingSummary
 import io.github.aep9690.proofreader.recording.RecordingWriter
 import io.github.aep9690.proofreader.recording.Recordings
 import io.github.aep9690.proofreader.recording.ScanDetails
-import io.github.aep9690.proofreader.recording.ScanInput
-import io.github.aep9690.proofreader.recording.ScanType
+import io.github.aep9690.proofreader.recording.writeWhole
 import io.github.aep9690.proofreader.sensors.Barometer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -166,12 +164,11 @@ private class Capture(
     private var storageProblem by mutableStateOf<String?>(null)
     val problem: String? get() = cameraProblem ?: storageProblem
     val cameraWorks: Boolean get() = cameraProblem == null
-    val notes = TextFieldState()
-    val weight = TextFieldState()
-    val tempF = TextFieldState()
-    var scanType by mutableStateOf<ScanType?>(null)
+    val form = ScanForm()
     var recording by mutableStateOf(false)
         private set
+    private var savingReady by mutableStateOf(false)
+    val canMarkReady: Boolean get() = !recording && !savingReady
     var showDepth by mutableStateOf(true)
         private set
 
@@ -235,19 +232,35 @@ private class Capture(
         renderer.showDepth = showDepth
     }
 
-    /** The details as typed now; weight and temperature don't apply to an empty bowl. */
-    private fun details(type: ScanType): ScanDetails {
-        val dough = type != ScanType.EMPTY_BOWL
-        return ScanDetails(
-            type = type,
-            notes = notes.text.toString(),
-            doughWeightG = if (dough) ScanInput.weightG(weight.text.toString()) else null,
-            doughTempC = if (dough) ScanInput.fahrenheitToC(tempF.text.toString()) else null,
-        )
+    /** Saves the time as the moment the dough was ready. */
+    fun markReady() {
+        if (recording || savingReady) return
+        savingReady = true
+        storageProblem = null
+        val json = RecordingFormat.readyJson(form.readyMark(Instant.now()))
+        val files = MediaStoreFiles(activity.contentResolver, newName("ready", ++generation))
+        // App scope: it is saved even if this screen is gone by then.
+        appScope.launch {
+            val failure =
+                try {
+                    withContext(Dispatchers.IO) {
+                        files.writeWhole(RecordingFormat.READY, "application/json", json)
+                    }
+                    null
+                } catch (e: IOException) {
+                    e
+                }
+            withContext(Dispatchers.Main) {
+                savingReady = false
+                // After a storage error, what was typed stays on screen.
+                if (failure == null) form.clearMomentary() else storageProblem = "Could not save: ${failure.message}"
+                refresh()
+            }
+        }
     }
 
     fun start(status: ArStatus) {
-        val type = scanType
+        val type = form.scanType
         if (recording || type == null) return
         recording = true
         storageProblem = null
@@ -257,13 +270,13 @@ private class Capture(
                 appVersion = BuildConfig.VERSION_NAME,
                 device = "${Build.MANUFACTURER} ${Build.MODEL}",
                 startedAt = Instant.now().toString(),
-                details = details(type),
+                details = form.details(type),
                 settings = controller.settingsMeta(),
                 barometer = barometer.name,
                 depthWidth = status.depthWidth,
                 depthHeight = status.depthHeight,
             )
-        val files = MediaStoreFiles(activity.contentResolver, newName(mine))
+        val files = MediaStoreFiles(activity.contentResolver, newName("rec", mine))
         appScope.launch {
             val writer =
                 try {
@@ -282,7 +295,7 @@ private class Capture(
                     renderer.writer = writer
                 } else {
                     // Stopped while the files were being created: close them straight away.
-                    val final = details(scanType ?: type)
+                    val final = form.details(form.scanType ?: type)
                     appScope.launch { finish(writer, final) }
                 }
             }
@@ -302,13 +315,9 @@ private class Capture(
         val writer = renderer.writer ?: return
         renderer.writer = null
         renderer.dough.clear()
-        val final = scanType?.let(::details) ?: writer.startDetails
-        // Notes and temperature belong to one scan; the type and weight usually carry over.
+        val final = form.scanType?.let(form::details) ?: writer.startDetails
         // After a storage error they were not saved, so they stay on screen.
-        if (writer.error == null) {
-            notes.clearText()
-            tempF.clearText()
-        }
+        if (writer.error == null) form.clearMomentary()
         // App scope: the files are closed even if this screen is gone by then.
         appScope.launch { finish(writer, final) }
     }
@@ -338,8 +347,11 @@ private class Capture(
         private var lastName = ""
 
         /** A folder name from the time, never the same as the one before: two folders would mix. */
-        fun newName(number: Int): String {
-            val time = "rec-" + LocalDateTime.now().format(NAME_FORMAT)
+        fun newName(
+            prefix: String,
+            number: Int,
+        ): String {
+            val time = "$prefix-" + LocalDateTime.now().format(NAME_FORMAT)
             val name = if (lastName.startsWith(time)) "$time-$number" else time
             lastName = name
             return name
@@ -375,24 +387,9 @@ private fun DepthCapture(modifier: Modifier = Modifier) {
                 .align(Alignment.CenterHorizontally),
         )
         Controls(capture, status)
-        ScanTypeRow(capture.scanType, onSelect = { capture.scanType = it })
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val weight = capture.weight.text.toString()
-            val temp = capture.tempF.text.toString()
-            NumberField(
-                capture.weight,
-                "Dough weight, g",
-                valid = weight.isEmpty() || ScanInput.weightG(weight) != null,
-                Modifier.weight(1f),
-            )
-            NumberField(
-                capture.tempF,
-                "Dough temp, °F",
-                valid = temp.isEmpty() || ScanInput.fahrenheitToC(temp) != null,
-                Modifier.weight(1f),
-            )
-        }
-        NotesField(capture.notes)
+        ScanTypeRow(capture.form.scanType, onSelect = { capture.form.scanType = it })
+        Measurements(capture.form)
+        NotesField(capture.form.notes)
         RecordingList(capture.saved, onDelete = capture::delete, Modifier.heightIn(max = 96.dp))
     }
 }
@@ -419,6 +416,16 @@ private fun CameraView(
             drawCircle(Accent, 18.dp.toPx(), Offset(p.x * size.width, p.y * size.height), style = Stroke(3.dp.toPx()))
         }
         StatusOverlay(status, capture.problem, Modifier.padding(8.dp))
+        BasicText(
+            if (capture.showDepth) "Hide depth" else "Show depth",
+            Modifier
+                .align(Alignment.BottomEnd)
+                .clickable(role = Role.Button, onClick = capture::toggleDepth)
+                .padding(8.dp)
+                .background(OverlayScrim)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            style = TextStyle(color = White, fontSize = 14.sp),
+        )
     }
 }
 
@@ -433,21 +440,15 @@ private fun Controls(
             text =
                 when {
                     capture.recording -> "Stop"
-                    capture.scanType == null -> "Pick a scan type"
+                    capture.form.scanType == null -> "Pick a scan type"
                     else -> "Record"
                 },
-            enabled = capture.recording || (status.hasDepth && capture.cameraWorks && capture.scanType != null),
+            enabled = capture.recording || (status.hasDepth && capture.cameraWorks && capture.form.scanType != null),
             filled = true,
             onClick = { if (capture.recording) capture.stop() else capture.start(status) },
             modifier = Modifier.weight(1f),
         )
-        PillButton(
-            text = if (capture.showDepth) "Hide depth" else "Show depth",
-            enabled = true,
-            filled = false,
-            onClick = capture::toggleDepth,
-            modifier = Modifier.weight(1f),
-        )
+        ReadyButton(capture.canMarkReady, onReady = capture::markReady, Modifier.weight(1f))
     }
 }
 
@@ -553,7 +554,7 @@ private fun StatusOverlay(
 }
 
 @Composable
-private fun PillButton(
+internal fun PillButton(
     text: String,
     enabled: Boolean,
     filled: Boolean,

@@ -25,7 +25,7 @@ def write_recording(  # noqa: PLR0913
     *,
     depth_mm: int = 500,
     extra_bytes: int = 0,
-    version: int = 4,
+    version: int = 5,
     pressure: str = "1013.25",
     dough: str = "0.1,0.2,0.3",
 ) -> Path:
