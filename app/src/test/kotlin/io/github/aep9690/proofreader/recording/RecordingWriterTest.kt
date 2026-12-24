@@ -62,7 +62,7 @@ class RecordingWriterTest {
             appVersion = "1",
             device = "phone",
             startedAt = "2026-12-24T00:00:00Z",
-            notes = "first",
+            details = ScanDetails(ScanType.START, "first"),
             settings = SettingsMeta("raw_depth_only", "auto", null),
             barometer = null,
             depthWidth = 2,
@@ -90,7 +90,7 @@ class RecordingWriterTest {
             val files = FakeFiles()
             val writer = start(files)
             for (i in 1..3) assertTrue(writer.offer(frame(i.toByte())))
-            writer.finish("last")
+            writer.finish(ScanDetails(ScanType.START, "last"))
             assertNull(writer.error)
             val depth =
                 files.content
@@ -114,7 +114,7 @@ class RecordingWriterTest {
             files.capacity = 0
             Thread.sleep(FLUSH_MS)
             writer.offer(frame(2))
-            writer.finish("last")
+            writer.finish(ScanDetails(ScanType.START, "last"))
             assertNotNull(writer.error)
             assertTrue("first" in files.content.getValue("meta.json").toString())
             assertEquals(files.content.keys, files.published.toSet())

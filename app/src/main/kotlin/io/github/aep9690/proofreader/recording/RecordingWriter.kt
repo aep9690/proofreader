@@ -39,6 +39,9 @@ class RecordingWriter private constructor(
     @Volatile var error: Throwable? = null
         private set
 
+    /** The details given at the start. */
+    val startDetails: ScanDetails get() = meta.details
+
     val framesWritten: Int get() = written.get()
     val framesDropped: Int get() = dropped.get()
 
@@ -95,10 +98,10 @@ class RecordingWriter private constructor(
 
     /**
      * Stops accepting frames, writes everything queued, and makes the files visible.
-     * [notes] replaces the notes given at the start (they may have been edited since).
+     * [details] replaces those given at the start (they may have been edited since).
      * Check [error] afterwards: the files are kept and made visible even if writing failed.
      */
-    suspend fun finish(notes: String = meta.notes) {
+    suspend fun finish(details: ScanDetails = meta.details) {
         queue.close()
         drainJob.join()
         withContext(Dispatchers.IO) {
@@ -111,7 +114,7 @@ class RecordingWriter private constructor(
             // After an error, leave the first meta.json alone: rewriting it empties it first.
             if (error == null) {
                 attempt {
-                    writeMeta(meta.copy(notes = notes, frameCount = written.get(), droppedFrames = dropped.get()))
+                    writeMeta(meta.copy(details = details, frameCount = written.get(), droppedFrames = dropped.get()))
                 }
             }
             opened.files.forEach { attempt { it.publish() } }

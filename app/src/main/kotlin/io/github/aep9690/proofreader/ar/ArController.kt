@@ -97,7 +97,7 @@ class ArController(
                 Config(s).apply {
                     depthMode = Config.DepthMode.RAW_DEPTH_ONLY
                     focusMode = Config.FocusMode.AUTO
-                    // Nothing here uses planes, light estimation or anchors: less work per frame.
+                    // The app uses no planes or light estimation: less work per frame.
                     planeFindingMode = Config.PlaneFindingMode.DISABLED
                     lightEstimationMode = Config.LightEstimationMode.DISABLED
                 },
