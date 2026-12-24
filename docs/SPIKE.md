@@ -111,8 +111,8 @@ A folder per recording:
 Versions 1 and 2 (earlier app builds) lack the later fields and files; the Python loader reads all three.
 
 Conventions (ARCore's): the pose is the physical camera's, in the sensor's native (landscape)
-orientation, with OpenGL axes (+x right, +y up, −z forward). Intrinsics describe the CPU camera
-image; scale them to the depth image size before use (`proofreader_core.scale_intrinsics`). Only
+orientation, with OpenGL axes (+x right, +y up, −z forward). Scale the texture intrinsics
+(`tex_*`) to the depth image size before use (`proofreader_core.scale_intrinsics`). Only
 frames with a new depth image, taken while tracking, are saved.
 
 The app writes this in `app/.../recording/RecordingFormat.kt`; the Python reader is
@@ -123,9 +123,11 @@ The app writes this in `app/.../recording/RecordingFormat.kt`; the Python reader
 
 - The camera pose and depth image share the same (sensor-native) orientation. Confirmed by the
   first recordings: the table comes out level (normal along world +y).
-- On the Pixel 11 Pro the depth image is **160×90** (16:9) while the intrinsics describe a
-  640×480 (4:3) camera image. We treat depth as a centre crop of the uniformly scaled camera
-  image (`Intrinsics::scaled` in `rust/core`). Of the candidate mappings this gave the thinnest
-  table plane (~12 mm RMS); the box's known dimensions are the next check.
+- The depth image has the shape and field of view of the GPU camera texture: 160×90 for a 16:9
+  texture, 160×120 for 4:3. So we scale the **texture** intrinsics to the depth size. Scaling the
+  CPU image's (as before 2026-12-24) is wrong when the image is 16:9 and the texture 4:3: in
+  `rec-20261224-141627` it tilted the level counter by 12° instead of 1°. Version 1 recordings
+  have no texture intrinsics; for their 640×480 image, the centre crop in `Intrinsics::scaled`
+  gives the same result.
 - The depth overlay uses the camera texture's coordinates; if the tint looks shifted or rotated
   relative to the image, only the on-screen overlay is affected, not the recorded data.

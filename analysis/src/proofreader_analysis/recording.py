@@ -169,22 +169,39 @@ def _float_column(frames: npt.NDArray[np.void], name: str) -> npt.NDArray[np.voi
     return out
 
 
+def _depth_intrinsics(rec: Recording, i: int) -> tuple[float, float, float, float]:
+    """Intrinsics (fx, fy, cx, cy) of frame ``i``'s depth image.
+
+    The depth image has the field of view of the GPU camera texture, not of the CPU image,
+    and the two can be cropped differently. Version 1 has only the CPU image's intrinsics;
+    those recordings used a 4:3 image, for which the centre crop is right.
+    """
+    f = rec.frames[i]
+    has_texture = "tex_fx" in (rec.frames.dtype.names or ())
+    prefix, size = ("tex_", "tex") if has_texture else ("", "image")
+    return proofreader_core.scale_intrinsics(
+        (
+            float(f[f"{prefix}fx"]),
+            float(f[f"{prefix}fy"]),
+            float(f[f"{prefix}cx"]),
+            float(f[f"{prefix}cy"]),
+        ),
+        (int(f[f"{size}_width"]), int(f[f"{size}_height"])),
+        (rec.width, rec.height),
+    )
+
+
 def frame_points(
     rec: Recording, i: int, *, min_confidence: int = 128, max_depth_m: float = 1.5
 ) -> npt.NDArray[np.float32]:
     """World-frame points (N x 3, metres) from frame ``i``, via the Rust core."""
     f = rec.frames[i]
-    k = proofreader_core.scale_intrinsics(
-        (float(f["fx"]), float(f["fy"]), float(f["cx"]), float(f["cy"])),
-        (int(f["image_width"]), int(f["image_height"])),
-        (rec.width, rec.height),
-    )
     pose = tuple(float(f[c]) for c in ("tx", "ty", "tz", "qx", "qy", "qz", "qw"))
     packed = proofreader_core.depth_to_world_points(
         np.ascontiguousarray(rec.depth_mm[i]),
         np.ascontiguousarray(rec.confidence[i]),
         rec.width,
-        k,
+        _depth_intrinsics(rec, i),
         (pose[0], pose[1], pose[2], pose[3], pose[4], pose[5], pose[6]),
         min_confidence,
         max_depth_m,
