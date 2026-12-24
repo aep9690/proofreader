@@ -11,6 +11,7 @@ from proofreader_analysis.recording import (
     FRAME_COLUMNS,
     FRAME_COLUMNS_V1,
     FRAME_COLUMNS_V2,
+    FRAME_COLUMNS_V3,
     frame_points,
     load_recording,
 )
@@ -24,21 +25,24 @@ def write_recording(  # noqa: PLR0913
     *,
     depth_mm: int = 500,
     extra_bytes: int = 0,
-    version: int = 3,
+    version: int = 4,
     pressure: str = "1013.25",
+    dough: str = "0.1,0.2,0.3",
 ) -> Path:
     """Camera at (0, 0, 1) looking down -z, identity rotation; intrinsics for a 2x image."""
     root.mkdir()
     meta: dict[str, object] = {"format_version": version, "depth_width": W, "depth_height": H}
     if version >= 2:
+        if version >= 4:
+            meta |= {"scan_type": "start_of_rise", "dough_weight_g": 1080.0, "dough_temp_c": None}
         meta |= {"notes": "flat wall", "depth_mode": "automatic", "smooth_depth": True}
     (root / "meta.json").write_text(json.dumps(meta))
     if version == 1:
         rows = [",".join(FRAME_COLUMNS_V1)]
         rows += [f"{i},{i * 33},{i * 33},0,0,1,0,0,0,1,40,40,7,5,16,12" for i in range(n)]
     else:
-        columns = FRAME_COLUMNS_V2 if version == 2 else FRAME_COLUMNS
-        tail = "" if version == 2 else f",{pressure}"
+        columns = {2: FRAME_COLUMNS_V2, 3: FRAME_COLUMNS_V3}.get(version, FRAME_COLUMNS)
+        tail = {2: "", 3: f",{pressure}"}.get(version, f",{pressure},{dough}")
         rows = [",".join(columns)]
         rows += [
             f"{i},{i * 33},{i * 33},{i * 33},0,0,1,0,0,0,1,40,40,7,5,16,12,"
@@ -66,6 +70,15 @@ def test_load_and_backproject(tmp_path: Path) -> None:
     np.testing.assert_allclose(pts[:, 2], 0.5, atol=1e-6)
 
 
+def test_backprojection_uses_texture_intrinsics(tmp_path: Path) -> None:
+    root = write_recording(tmp_path / "rec", 1)
+    expected = frame_points(load_recording(root), 0)
+    # A 16:9 CPU image cropped from the 4:3 sensor, while the texture and depth stay 4:3.
+    csv = root / "frames.csv"
+    csv.write_text(csv.read_text().replace(",40,40,7,5,16,12,", ",80,80,15.5,8.5,32,18,"))
+    np.testing.assert_allclose(frame_points(load_recording(root), 0), expected, atol=1e-6)
+
+
 def test_version_2_extras(tmp_path: Path) -> None:
     rec = load_recording(write_recording(tmp_path / "rec", 3))
     assert rec.notes == "flat wall"
@@ -87,6 +100,30 @@ def test_missing_pressure_is_nan(tmp_path: Path) -> None:
     assert len(rec.frames["tx"]) == 2
 
 
+def test_scan_details_and_dough_spot(tmp_path: Path) -> None:
+    rec = load_recording(write_recording(tmp_path / "rec", 2))
+    assert rec.scan_type == "start_of_rise"
+    assert rec.meta["dough_weight_g"] == 1080.0
+    dough = rec.dough_points()
+    assert dough is not None
+    np.testing.assert_allclose(dough, [[0.1, 0.2, 0.3]] * 2)
+
+
+def test_unmarked_dough_is_nan(tmp_path: Path) -> None:
+    dough = load_recording(write_recording(tmp_path / "rec", 2, dough=",,")).dough_points()
+    assert dough is not None
+    assert np.isnan(dough).all()
+
+
+def test_loads_version_3(tmp_path: Path) -> None:
+    root = write_recording(tmp_path / "rec", 2, version=3)
+    (root / "depth_smooth.u16").unlink()  # not written since app 0.1.30
+    rec = load_recording(root)
+    assert len(rec) == 2
+    assert rec.scan_type is None
+    assert rec.dough_points() is None
+
+
 def test_loads_version_2(tmp_path: Path) -> None:
     rec = load_recording(write_recording(tmp_path / "rec", 2, version=2))
     assert rec.notes == "flat wall"
@@ -106,6 +143,22 @@ def test_truncated_recording_keeps_complete_frames(tmp_path: Path) -> None:
     root = write_recording(tmp_path / "rec", 3, extra_bytes=10)
     (root / "confidence.u8").write_bytes(np.zeros(2 * W * H + 5, np.uint8).tobytes())
     assert len(load_recording(root)) == 2
+
+
+def test_half_written_csv_line_is_ignored(tmp_path: Path) -> None:
+    root = write_recording(tmp_path / "rec", 3)
+    csv = root / "frames.csv"
+    csv.write_text(csv.read_text()[:-20])
+    assert len(load_recording(root)) == 2
+
+
+@pytest.mark.parametrize("keep_lines", [0, 1])
+def test_recording_without_frames_is_rejected(tmp_path: Path, keep_lines: int) -> None:
+    root = write_recording(tmp_path / "rec", 3)
+    csv = root / "frames.csv"
+    csv.write_text("".join(csv.read_text().splitlines(keepends=True)[:keep_lines]))
+    with pytest.raises(ValueError, match="no complete frame"):
+        load_recording(root)
 
 
 def test_rejects_unknown_format(tmp_path: Path) -> None:

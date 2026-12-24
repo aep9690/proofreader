@@ -106,6 +106,135 @@ fn depth_to_world_points<'py>(
     Ok(PyBytes::new(py, &bytes))
 }
 
+/// Finds the dough in a packed uint8 RGB photo from a point on it, `(u, v)` as fractions of the
+/// width and height. Returns `(width, height, mask)`, one byte per mask pixel, or `None`.
+#[pyfunction]
+fn dough_mask<'py>(
+    py: Python<'py>,
+    rgb: &Bound<'py, PyAny>,
+    width: usize,
+    seed: (f32, f32),
+) -> PyResult<Option<(usize, usize, Bound<'py, PyBytes>)>> {
+    let rgb = PyBuffer::<u8>::get(rgb)?.to_vec(py)?;
+    let mask = core_algos::dough_mask(&rgb, width, seed).map_err(to_py_err)?;
+    Ok(mask.map(|m| {
+        let bytes: Vec<u8> = m.inside.iter().map(|&b| u8::from(b)).collect();
+        (m.width, m.height, PyBytes::new(py, &bytes))
+    }))
+}
+
+type PyIntrinsics = (f32, f32, f32, f32);
+type PyPose = (f32, f32, f32, f32, f32, f32, f32);
+
+fn pose_from((tx, ty, tz, qx, qy, qz, qw): PyPose) -> core_algos::Pose {
+    core_algos::Pose {
+        translation: [tx, ty, tz],
+        rotation: [qx, qy, qz, qw],
+    }
+}
+
+fn camera_from(
+    (fx, fy, cx, cy): PyIntrinsics,
+    size: (u32, u32),
+    pose: PyPose,
+) -> core_algos::Camera {
+    core_algos::Camera {
+        intrinsics: core_algos::Intrinsics { fx, fy, cx, cy },
+        size,
+        pose: pose_from(pose),
+    }
+}
+
+/// The world point closest to the optical axes of all poses.
+#[pyfunction]
+#[allow(clippy::needless_pass_by_value)] // PyO3 converts the list to an owned Vec
+fn look_at_point(poses: Vec<PyPose>) -> PyResult<(f32, f32, f32)> {
+    let poses: Vec<_> = poses.into_iter().map(pose_from).collect();
+    let [x, y, z] = core_algos::look_at_point(&poses).map_err(to_py_err)?;
+    Ok((x, y, z))
+}
+
+/// Whether the camera moved too far in `dt_s` seconds to be a slow sweep.
+#[pyfunction]
+fn is_tracking_jump(distance_m: f32, dt_s: f32) -> bool {
+    core_algos::is_tracking_jump(distance_m, dt_s)
+}
+
+/// Collects one sweep's depth images and photos and measures the dough.
+#[pyclass(module = "proofreader_core")]
+struct DoughScan(core_algos::DoughScan);
+
+/// Result of `DoughScan.measure`.
+#[pyclass(frozen, get_all, module = "proofreader_core")]
+struct DoughVolume {
+    volume_m3: f64,
+    half_volumes_m3: (f64, f64),
+    footprint_m2: f64,
+    height_m: f64,
+    filled: f64,
+    points: Py<PyBytes>,
+}
+
+#[pymethods]
+impl DoughScan {
+    #[new]
+    fn new(spot: (f32, f32, f32)) -> Self {
+        Self(core_algos::DoughScan::new([spot.0, spot.1, spot.2]))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_depth(
+        &mut self,
+        py: Python<'_>,
+        depth_mm: &Bound<'_, PyAny>,
+        confidence: &Bound<'_, PyAny>,
+        width: usize,
+        intrinsics: PyIntrinsics,
+        size: (u32, u32),
+        pose: PyPose,
+    ) -> PyResult<()> {
+        let depth = PyBuffer::<u16>::get(depth_mm)?.to_vec(py)?;
+        let conf = PyBuffer::<u8>::get(confidence)?.to_vec(py)?;
+        self.0
+            .add_depth(&depth, &conf, width, &camera_from(intrinsics, size, pose))
+            .map_err(to_py_err)
+    }
+
+    fn add_photo(
+        &mut self,
+        py: Python<'_>,
+        rgb: &Bound<'_, PyAny>,
+        width: usize,
+        intrinsics: PyIntrinsics,
+        size: (u32, u32),
+        pose: PyPose,
+    ) -> PyResult<bool> {
+        let rgb = PyBuffer::<u8>::get(rgb)?.to_vec(py)?;
+        self.0
+            .add_photo(&rgb, width, &camera_from(intrinsics, size, pose))
+            .map_err(to_py_err)
+    }
+
+    fn measure(&self, py: Python<'_>) -> PyResult<DoughVolume> {
+        let v = self.0.measure().map_err(to_py_err)?;
+        let [first, second] = v.half_volumes_m3;
+        let bytes: Vec<u8> = v
+            .points
+            .iter()
+            .flatten()
+            .flat_map(|x| x.to_le_bytes())
+            .collect();
+        Ok(DoughVolume {
+            volume_m3: v.volume_m3,
+            half_volumes_m3: (first, second),
+            footprint_m2: v.footprint_m2,
+            height_m: v.height_m,
+            filled: v.filled,
+            points: PyBytes::new(py, &bytes).unbind(),
+        })
+    }
+}
+
 /// Rescales `(fx, fy, cx, cy)` from image size `from_size` to `to_size` (each `(width, height)`).
 #[pyfunction]
 fn scale_intrinsics(
@@ -130,5 +259,10 @@ fn py_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(percent_rise, m)?)?;
     m.add_function(wrap_pyfunction!(depth_to_world_points, m)?)?;
     m.add_function(wrap_pyfunction!(scale_intrinsics, m)?)?;
+    m.add_function(wrap_pyfunction!(dough_mask, m)?)?;
+    m.add_function(wrap_pyfunction!(look_at_point, m)?)?;
+    m.add_function(wrap_pyfunction!(is_tracking_jump, m)?)?;
+    m.add_class::<DoughScan>()?;
+    m.add_class::<DoughVolume>()?;
     Ok(())
 }
