@@ -21,7 +21,9 @@ pub enum CoreError {
     #[error("no cell has valid depth in both scans")]
     NoValidCells,
     /// An image buffer is not a whole number of rows, or two images differ in size.
-    #[error("image of {len} pixels does not fit rows of width {width} (or sizes differ)")]
+    #[error(
+        "image of {len} pixels does not fit rows of width {width}, is too small, or sizes differ"
+    )]
     InvalidImageShape {
         /// Pixels in the depth buffer.
         len: usize,
