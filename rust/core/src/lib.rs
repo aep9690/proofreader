@@ -11,6 +11,7 @@
 
 mod error;
 mod geometry;
+mod outline;
 mod volume;
 
 pub use error::CoreError;
@@ -18,6 +19,7 @@ pub use geometry::{
     Intrinsics, Pose, TextureCamera, center_distance_mm, depth_to_world_points, is_tracking_jump,
     pixel_to_world,
 };
+pub use outline::{DoughMask, dough_mask};
 pub use volume::{VolumeEstimate, percent_rise, volume_between};
 
 /// Version of this crate, so the app and the analysis tools can report which
