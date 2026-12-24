@@ -13,6 +13,7 @@ dependencies = [
 [project.scripts]
 proofreader-ply = "proofreader_analysis.cli:ply_main"
 proofreader-volume = "proofreader_analysis.cli:volume_main"
+proofreader-rise = "proofreader_analysis.cli:rise_main"
 
 [dependency-groups]
 dev = [

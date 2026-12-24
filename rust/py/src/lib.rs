@@ -235,6 +235,55 @@ impl DoughScan {
     }
 }
 
+/// `(low, middle, high)`.
+type PyLikely = (f64, f64, f64);
+/// `(hours since the first scan, value)`.
+type PySeries = Vec<(f64, f64)>;
+
+/// Result of `estimate_rise`.
+#[pyclass(frozen, get_all, module = "proofreader_core")]
+struct RiseEstimate {
+    start_volume_m3: f64,
+    rise: PyLikely,
+    final_rise: PyLikely,
+    target_time_h: PyLikely,
+    target_chance: f64,
+}
+
+/// Fits the rise to scans `(hours, m³)` and temperatures `(hours, °C)`.
+#[pyfunction]
+fn estimate_rise(
+    scans: PySeries,
+    ambient: PySeries,
+    bowl: PySeries,
+    dough: PySeries,
+    target: f64,
+    time_h: f64,
+) -> PyResult<RiseEstimate> {
+    let scans: Vec<_> = scans
+        .into_iter()
+        .map(|(time_h, volume_m3)| core_algos::RiseScan { time_h, volume_m3 })
+        .collect();
+    let readings = |series: PySeries| -> Vec<core_algos::Reading> {
+        let reading = |(time_h, celsius)| core_algos::Reading { time_h, celsius };
+        series.into_iter().map(reading).collect()
+    };
+    let temperatures = core_algos::Temperatures {
+        ambient: readings(ambient),
+        bowl: readings(bowl),
+        dough: readings(dough),
+    };
+    let e = core_algos::estimate_rise(&scans, &temperatures, target, time_h).map_err(to_py_err)?;
+    let likely = |l: core_algos::Likely| (l.low, l.middle, l.high);
+    Ok(RiseEstimate {
+        start_volume_m3: e.start_volume_m3,
+        rise: likely(e.rise),
+        final_rise: likely(e.final_rise),
+        target_time_h: likely(e.target_time_h),
+        target_chance: e.target_chance,
+    })
+}
+
 /// Rescales `(fx, fy, cx, cy)` from image size `from_size` to `to_size` (each `(width, height)`).
 #[pyfunction]
 fn scale_intrinsics(
@@ -263,6 +312,8 @@ fn py_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(look_at_point, m)?)?;
     m.add_function(wrap_pyfunction!(is_tracking_jump, m)?)?;
     m.add_class::<DoughScan>()?;
+    m.add_function(wrap_pyfunction!(estimate_rise, m)?)?;
+    m.add_class::<RiseEstimate>()?;
     m.add_class::<DoughVolume>()?;
     Ok(())
 }

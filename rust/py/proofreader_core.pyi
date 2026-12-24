@@ -102,3 +102,38 @@ class DoughScan:
 
     def measure(self) -> DoughVolume:
         """Raises ValueError if the counter or the dough can't be found."""
+
+type _Likely = tuple[float, float, float]
+"""10th percentile, median, 90th percentile."""
+
+type _Series = list[tuple[float, float]]
+"""(hours since the first scan, value)."""
+
+@final
+class RiseEstimate:
+    """Rises are fractions of the starting volume (1 = doubled)."""
+
+    @property
+    def start_volume_m3(self) -> float: ...
+    @property
+    def rise(self) -> _Likely:
+        """Rise at the time asked for."""
+    @property
+    def final_rise(self) -> _Likely:
+        """Rise when the dough stops rising."""
+    @property
+    def target_time_h(self) -> _Likely:
+        """Hours from the first scan to the target; infinite where it may never be reached."""
+    @property
+    def target_chance(self) -> float:
+        """Chance that the target is ever reached (0 to 1)."""
+
+def estimate_rise(
+    scans: _Series,
+    ambient: _Series,
+    bowl: _Series,
+    dough: _Series,
+    target: float,
+    time_h: float,
+) -> RiseEstimate:
+    """Fit the rise to volumes (m³) and temperatures (°C). Raises ValueError for bad input."""

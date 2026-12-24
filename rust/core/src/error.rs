@@ -45,4 +45,16 @@ pub enum CoreError {
     /// A volume is zero, negative, infinite or NaN where a positive one is needed.
     #[error("volume must be finite and positive, got {0}")]
     InvalidVolume(f64),
+    /// A rise can't be estimated without a single scan.
+    #[error("no scans to estimate the rise from")]
+    NoScans,
+    /// A time is before the first scan, more than 96 hours away, or not a number.
+    #[error("time must be within 96 hours of the first scan, got {0} hours")]
+    InvalidTime(f64),
+    /// A temperature no dough, bowl or kitchen has.
+    #[error("implausible temperature: {0} °C")]
+    InvalidTemperature(f64),
+    /// The target rise is zero, negative, infinite or NaN.
+    #[error("target rise must be finite and positive, got {0}")]
+    InvalidTarget(f64),
 }

@@ -102,6 +102,21 @@ Everything between the dough's top and the counter counts as dough, including th
 rounded sides and the base of a bowl. Volumes have not been checked against a known object yet.
 Don't use it on an empty bowl: there is no dough to find.
 
+### When is it ready?
+
+```sh
+uv run proofreader-rise --target 100 --check ~/Proofreader/rec-20261224-15*
+```
+
+Give it the recordings of one rise. It measures each, fits a growth curve
+(`rust/core/src/rise.rs`), and prints the rise now and when it reaches the target, with a likely
+range (8 in 10). "Never" means that some likely curves level off before the target. `--check` hides
+the last scan and forecasts it from the ones before, to show how far off the forecasts are.
+
+Temperatures come from the recordings and set the speed (`rust/core/src/warmth.rs`): twice as fast
+per 10 °C. Without any, the dough is taken to be at 25 °C. The first guesses in both files are
+not based on data yet.
+
 What a good result looks like: one sharp box (not several offset copies), flat faces, right
 angles, and edge lengths close to the ruler measurements. Smearing or doubling means the pose or
 intrinsics are being applied wrongly; a box that is the right shape but the wrong size points to
