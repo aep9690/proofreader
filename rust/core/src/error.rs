@@ -36,6 +36,12 @@ pub enum CoreError {
     /// Camera pose has a zero or non-finite quaternion, or non-finite translation.
     #[error("invalid camera pose")]
     InvalidPose,
+    /// No level surface was found around the dough.
+    #[error("could not find the counter around the dough")]
+    NoCounter,
+    /// Too few points were recognised as dough.
+    #[error("could not find the dough in the scan")]
+    NoDough,
     /// A volume is zero, negative, infinite or NaN where a positive one is needed.
     #[error("volume must be finite and positive, got {0}")]
     InvalidVolume(f64),

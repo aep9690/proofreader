@@ -84,6 +84,24 @@ This merges every 5th frame into one world-frame point cloud (`--every`, `--min-
 `--max-depth` adjust it). Open `box.ply` in MeshLab or CloudCompare (both on Flathub). In
 CloudCompare you can pick points to measure the box's edges.
 
+### Dough volume
+
+```sh
+uv run proofreader-volume ~/Proofreader/rec-* --ply clouds
+```
+
+This finds the dough in each recording and prints its volume, height, and the volume from each half
+of the sweep. If the halves differ much, don't trust the scan. (They share
+the counter plane and the photos, and a sweep that didn't go all the way round can agree too, so
+agreement isn't proof.) `--ply` also saves the dough's points.
+How it works (`rust/core/src/scan.rs`): fit a plane to the counter near the dough and drop what is
+close to it; keep points inside the dough's outline in at least 60 % of the photos that show them;
+keep the connected cluster at the dough; then add up the median height in 5 mm squares.
+
+Everything between the dough's top and the counter counts as dough, including the gap under its
+rounded sides and the base of a bowl. Volumes have not been checked against a known object yet.
+Don't use it on an empty bowl: there is no dough to find.
+
 What a good result looks like: one sharp box (not several offset copies), flat faces, right
 angles, and edge lengths close to the ruler measurements. Smearing or doubling means the pose or
 intrinsics are being applied wrongly; a box that is the right shape but the wrong size points to

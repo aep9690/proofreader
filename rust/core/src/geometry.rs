@@ -99,6 +99,16 @@ struct UnitPose {
 }
 
 impl UnitPose {
+    /// World to camera: the inverse of [`Self::apply`].
+    fn apply_inverse(&self, p: [f32; 3]) -> [f32; 3] {
+        let [x, y, z, w] = self.q;
+        let back = Self {
+            q: [-x, -y, -z, w],
+            t: [0.0; 3],
+        };
+        back.apply([p[0] - self.t[0], p[1] - self.t[1], p[2] - self.t[2]])
+    }
+
     /// v' = v + 2w(u×v) + 2u×(u×v), with u = (x, y, z): rotation by a unit quaternion.
     fn apply(&self, v: [f32; 3]) -> [f32; 3] {
         let [x, y, z, w] = self.q;
@@ -206,16 +216,118 @@ pub fn center_distance_mm(depth_mm: &[u16], width: usize) -> Result<Option<u16>,
     Ok(Some(*centre.select_nth_unstable(middle).1))
 }
 
-/// ARCore's camera for a depth image: the GPU texture's intrinsics and size, which share the
-/// depth image's field of view (the CPU image's may not), and the frame's pose.
+/// One view: a camera image's intrinsics and size, and the frame's pose. For depth images use
+/// the GPU texture's, which share their field of view (the CPU image's may not); for a photo use
+/// the photo's own.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TextureCamera {
-    /// Texture intrinsics, at `size`.
+pub struct Camera {
+    /// Intrinsics, at `size`.
     pub intrinsics: Intrinsics,
-    /// Texture width and height, pixels.
+    /// Image width and height, pixels.
     pub size: (u32, u32),
     /// Camera-to-world pose.
     pub pose: Pose,
+}
+
+impl Camera {
+    /// Prepares to project world points into this view.
+    pub(crate) fn projector(&self) -> Result<Projector, CoreError> {
+        if !self.intrinsics.is_valid() || self.size.0 == 0 || self.size.1 == 0 {
+            return Err(CoreError::InvalidIntrinsics);
+        }
+        Ok(Projector {
+            camera: *self,
+            pose: self.pose.normalized()?,
+        })
+    }
+}
+
+/// Projects world points into a photo.
+pub(crate) struct Projector {
+    camera: Camera,
+    pose: UnitPose,
+}
+
+impl Projector {
+    /// Where `p` appears, as fractions of the image's width and height, or `None` if it is
+    /// behind the camera or outside the image.
+    #[allow(clippy::cast_precision_loss)] // image sizes are far below 2^24
+    pub(crate) fn project(&self, p: [f32; 3]) -> Option<(f32, f32)> {
+        let [x, y, z] = self.pose.apply_inverse(p);
+        let depth = -z;
+        if depth < 0.02 {
+            return None;
+        }
+        let k = &self.camera.intrinsics;
+        let u = (k.fx * x / depth + k.cx + 0.5) / self.camera.size.0 as f32;
+        let v = (-k.fy * y / depth + k.cy + 0.5) / self.camera.size.1 as f32;
+        ((0.0..1.0).contains(&u) && (0.0..1.0).contains(&v)).then_some((u, v))
+    }
+}
+
+/// The point the camera kept pointing at: the one closest to the optical axes of all `poses`.
+/// It stands in for a tap on the dough when there is none.
+///
+/// # Errors
+/// [`CoreError::InvalidPose`] for a bad pose, or if the axes are all parallel (or there are
+/// fewer than two), so no single point is closest.
+pub fn look_at_point(poses: &[Pose]) -> Result<[f32; 3], CoreError> {
+    let mut m = [[0.0_f64; 3]; 3];
+    let mut b = [0.0_f64; 3];
+    let mut ahead = [0.0_f64; 3];
+    for pose in poses {
+        let unit = pose.normalized()?;
+        let origin = unit.t.map(f64::from);
+        let turn = UnitPose {
+            q: unit.q,
+            t: [0.0; 3],
+        };
+        let d = turn.apply([0.0, 0.0, -1.0]).map(f64::from);
+        for (sum, di) in ahead.iter_mut().zip(d) {
+            *sum += di;
+        }
+        // Sum of (I - d dᵀ), which measures the distance to each axis.
+        for (i, ((row, bi), di)) in m.iter_mut().zip(&mut b).zip(d).enumerate() {
+            for (j, ((cell, dj), oj)) in row.iter_mut().zip(d).zip(origin).enumerate() {
+                let a = f64::from(u8::from(i == j)) - di * dj;
+                *cell += a;
+                *bi += a * oj;
+            }
+        }
+    }
+    #[allow(clippy::cast_precision_loss)] // a few thousand poses
+    let agreement = ahead.iter().map(|a| a * a).sum::<f64>().sqrt() / poses.len() as f64;
+    // 1 if all axes are parallel. Below this limit they differ by about a degree.
+    if agreement.is_nan() || agreement > 0.9998 {
+        return Err(CoreError::InvalidPose);
+    }
+    #[allow(clippy::cast_possible_truncation)] // metres; f32 is plenty
+    solve3(m, b)
+        .map(|p| p.map(|v| v as f32))
+        .ok_or(CoreError::InvalidPose)
+}
+
+/// Solves a symmetric positive 3 x 3 system by Cramer's rule; `None` if it is close to singular.
+pub(crate) fn solve3([a, b, c]: [[f64; 3]; 3], r: [f64; 3]) -> Option<[f64; 3]> {
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    // The matrix is symmetric, so its rows are also its columns.
+    let det = dot(a, cross(b, c));
+    // At most 1 for a positive matrix; tiny if the columns are nearly dependent.
+    let ratio = det / (a[0] * b[1] * c[2]);
+    (ratio.is_finite() && ratio > 1e-6).then(|| {
+        [
+            dot(r, cross(b, c)) / det,
+            dot(a, cross(r, c)) / det,
+            dot(a, cross(b, r)) / det,
+        ]
+    })
 }
 
 /// Half-width of the window [`pixel_to_world`] takes its depth from, in depth pixels.
@@ -237,7 +349,7 @@ pub fn pixel_to_world(
     depth_mm: &[u16],
     width: usize,
     (u, v): (f32, f32),
-    camera: &TextureCamera,
+    camera: &Camera,
 ) -> Result<Option<[f32; 3]>, CoreError> {
     let bad_shape = CoreError::InvalidImageShape {
         len: depth_mm.len(),
@@ -366,8 +478,8 @@ mod tests {
     }
 
     #[allow(clippy::cast_precision_loss)] // small image sizes
-    fn tap_camera(size: (u32, u32), fx: f32) -> TextureCamera {
-        TextureCamera {
+    fn tap_camera(size: (u32, u32), fx: f32) -> Camera {
+        Camera {
             intrinsics: Intrinsics {
                 fx,
                 fy: fx,
@@ -427,6 +539,45 @@ mod tests {
         assert!(matches!(r, Err(CoreError::InvalidImageShape { .. })));
         let r = pixel_to_world(&depth, 160, (0.5, 0.5), &tap_camera((1280, 720), 0.0));
         assert_eq!(r, Err(CoreError::InvalidIntrinsics));
+    }
+
+    #[test]
+    fn projecting_undoes_pixel_to_world() {
+        let mut cam = tap_camera((1280, 720), 800.0);
+        cam.pose = Pose {
+            translation: [0.1, 0.5, -0.2],
+            rotation: [-0.4, 0.2, 0.1, 0.9],
+        };
+        let depth = vec![400_u16; 160 * 90];
+        for uv in [(0.5, 0.5), (0.2, 0.7), (0.9, 0.1)] {
+            let p = pixel_to_world(&depth, 160, uv, &cam).unwrap().unwrap();
+            let (u, v) = cam.projector().unwrap().project(p).unwrap();
+            // Scaling to the depth size moves the centre by up to half a depth pixel (#18).
+            assert_relative_eq!(u, uv.0, epsilon = 4e-3);
+            assert_relative_eq!(v, uv.1, epsilon = 7e-3);
+        }
+        let behind = cam.pose.transform([0.0, 0.0, 1.0]).unwrap();
+        assert_eq!(cam.projector().unwrap().project(behind), None);
+    }
+
+    #[test]
+    fn look_at_point_is_where_the_axes_meet() {
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        // From above looking down, and from +z looking along -z, both at (0.1, 0.2, 0.3).
+        let down = Pose {
+            translation: [0.1, 0.9, 0.3],
+            rotation: [-h, 0.0, 0.0, h],
+        };
+        let level = Pose {
+            translation: [0.1, 0.2, 0.8],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+        };
+        let p = look_at_point(&[down, level]).unwrap();
+        for (a, b) in p.iter().zip([0.1, 0.2, 0.3]) {
+            assert_relative_eq!(*a, b, epsilon = 1e-5);
+        }
+        assert_eq!(look_at_point(&[down, down]), Err(CoreError::InvalidPose));
+        assert_eq!(look_at_point(&[]), Err(CoreError::InvalidPose));
     }
 
     #[test]
