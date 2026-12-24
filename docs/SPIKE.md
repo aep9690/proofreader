@@ -59,7 +59,7 @@ jumped; redo that sweep. For each recording:
 - Tap the middle of the dough before each recording, so the analysis knows where it is. Stop clears
   the mark.
 - Enter the dough weight (kept for the next recording) and any temperatures you measured, in °F
-  (saved as °C, cleared after each recording): the air near the bowl, the bowl's outside, and the
+  (saved as °C, cleared after each recording or ready mark): the air near the bowl, the bowl's outside, and the
   middle of the dough. All are optional. The dough's says the most.
 
 When you judge the dough **ready** (for example, a poke springs back slowly), tap *Dough is ready*
@@ -110,10 +110,11 @@ Don't use it on an empty bowl: there is no dough to find.
 ### When is it ready?
 
 ```sh
-uv run proofreader-rise --target 100 --check ~/Proofreader/rec-20261224-15*
+uv run proofreader-rise --target 100 --check ~/Proofreader/{rec,ready}-20261224-*
 ```
 
-Give it the recordings of one rise, and its `ready-…` folder if there is one. It measures each, fits a growth curve
+Give it the recordings of one rise, and its `ready-…` folder if there is one. A ready mark
+from before the first scan, or more than 12 hours after the last, is left out. It measures each, fits a growth curve
 (`rust/core/src/rise.rs`), and prints the rise now and when it reaches the target, with a likely
 range (8 in 10). "Never" means that some likely curves level off before the target. `--check` hides
 the last scan and forecasts it from the ones before, to show how far off the forecasts are.

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,10 +51,30 @@ internal class ScanForm {
             temperatures = temperatures(),
         )
 
-    /** Notes and temperatures belong to one moment; the scan type and weight usually carry over. */
+    /** Whether every number typed can be saved. */
+    val numbersValid: Boolean
+        get() = isValidWeight(weight) && temperatureFields.all(::isValidTemperature)
+
+    /**
+     * Notes and temperatures belong to one moment; the scan type and weight usually carry over.
+     * A temperature that couldn't be saved stays, so that it can be corrected.
+     */
     fun clearMomentary() {
-        listOf(notes, ambientF, bowlF, doughF).forEach { it.clearText() }
+        notes.clearText()
+        temperatureFields.filter(::isValidTemperature).forEach { it.clearText() }
     }
+
+    /** Clears notes and temperatures, and returns a function that puts them back. */
+    fun takeMomentary(): () -> Unit {
+        val taken = (temperatureFields + notes).map { it to it.text.toString() }
+        clearMomentary()
+        return {
+            // Anything typed since then stays.
+            taken.forEach { (field, text) -> if (field.text.isEmpty()) field.setTextAndPlaceCursorAtEnd(text) }
+        }
+    }
+
+    private val temperatureFields get() = listOf(ambientF, bowlF, doughF)
 
     private fun weightG() = ScanInput.weightG(weight.text.toString())
 
@@ -65,6 +86,12 @@ internal class ScanForm {
         )
 }
 
+internal fun isValidWeight(field: TextFieldState) =
+    field.text.isEmpty() || ScanInput.weightG(field.text.toString()) != null
+
+internal fun isValidTemperature(field: TextFieldState) =
+    field.text.isEmpty() || ScanInput.fahrenheitToC(field.text.toString()) != null
+
 /** Dough weight and the three temperatures, all optional. */
 @Composable
 internal fun Measurements(
@@ -72,22 +99,10 @@ internal fun Measurements(
     modifier: Modifier = Modifier,
 ) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        val weight = form.weight.text.toString()
-        NumberField(
-            form.weight,
-            "Weight g",
-            valid = weight.isEmpty() || ScanInput.weightG(weight) != null,
-            Modifier.weight(1f),
-        )
+        NumberField(form.weight, "Weight g", isValidWeight(form.weight), Modifier.weight(1f))
         val temperatures = listOf("Air °F" to form.ambientF, "Bowl °F" to form.bowlF, "Dough °F" to form.doughF)
-        temperatures.forEach { (hint, state) ->
-            val typed = state.text.toString()
-            NumberField(
-                state,
-                hint,
-                valid = typed.isEmpty() || ScanInput.fahrenheitToC(typed) != null,
-                Modifier.weight(1f),
-            )
+        temperatures.forEach { (label, field) ->
+            NumberField(field, label, isValidTemperature(field), Modifier.weight(1f))
         }
     }
 }
@@ -96,6 +111,7 @@ internal fun Measurements(
 @Composable
 internal fun ReadyButton(
     enabled: Boolean,
+    numbersValid: Boolean,
     onReady: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -107,8 +123,13 @@ internal fun ReadyButton(
         }
     }
     PillButton(
-        text = if (asking) "Tap again: ready" else "Dough is ready",
-        enabled = enabled,
+        text =
+            when {
+                !numbersValid -> "Check numbers"
+                asking -> "Tap again: ready"
+                else -> "Dough is ready"
+            },
+        enabled = enabled && numbersValid,
         filled = asking,
         onClick = {
             if (asking) onReady()

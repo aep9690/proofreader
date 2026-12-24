@@ -17,13 +17,19 @@ if TYPE_CHECKING:
 
 __all__ = ["Bake", "load_ready"]
 
+LATEST_READY_H = 12
+"""A ready mark this long after the last scan is taken to be from another bake."""
+
 
 def load_ready(folder: Path) -> dict[str, Any] | None:
     """Load the moment the user judged the dough ready; None if ``folder`` is a recording."""
     path = folder / "ready.json"
     if not path.exists():
         return None
-    ready: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    ready = json.loads(path.read_text(encoding="utf-8"))
+    if not (isinstance(ready, dict) and isinstance(ready.get("ready_at"), str)):
+        msg = "ready.json has no time"
+        raise ValueError(msg)
     datetime.fromisoformat(ready["ready_at"])
     return ready
 
@@ -44,9 +50,17 @@ class Bake:
         self.volumes.append((hours, volume_m3))
         return hours
 
-    def add_ready(self, ready: dict[str, Any]) -> float:
-        """Add the temperatures taken when the dough was ready; return that time in hours."""
-        return self._add_temperatures(datetime.fromisoformat(ready["ready_at"]), ready)
+    def add_ready(self, ready: dict[str, Any]) -> float | None:
+        """Add the temperatures taken when the dough was ready; return that time in hours.
+
+        A mark from before the first scan or long after the last belongs to another bake: it is
+        left out, and None returned.
+        """
+        when = datetime.fromisoformat(ready["ready_at"])
+        hours = (when - self.start).total_seconds() / 3600
+        if not 0 <= hours <= max(h for h, _ in self.volumes) + LATEST_READY_H:
+            return None
+        return self._add_temperatures(when, ready)
 
     def _add_temperatures(self, when: datetime, meta: dict[str, Any]) -> float:
         hours = (when - self.start).total_seconds() / 3600

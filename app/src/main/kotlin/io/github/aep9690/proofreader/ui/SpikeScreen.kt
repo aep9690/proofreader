@@ -160,7 +160,7 @@ private class Capture(
     /** Why the camera can't run; recording is impossible meanwhile. */
     private var cameraProblem by mutableStateOf<String?>(null)
 
-    /** What went wrong with saving. Stays until the next recording starts. */
+    /** What went wrong with saving. Stays until the next recording or ready mark. */
     private var storageProblem by mutableStateOf<String?>(null)
     val problem: String? get() = cameraProblem ?: storageProblem
     val cameraWorks: Boolean get() = cameraProblem == null
@@ -238,6 +238,8 @@ private class Capture(
         savingReady = true
         storageProblem = null
         val json = RecordingFormat.readyJson(form.readyMark(Instant.now()))
+        // Cleared now, not after saving: what is typed meanwhile belongs to the next scan.
+        val putBack = form.takeMomentary()
         val files = MediaStoreFiles(activity.contentResolver, newName("ready", ++generation))
         // App scope: it is saved even if this screen is gone by then.
         appScope.launch {
@@ -252,8 +254,10 @@ private class Capture(
                 }
             withContext(Dispatchers.Main) {
                 savingReady = false
-                // After a storage error, what was typed stays on screen.
-                if (failure == null) form.clearMomentary() else storageProblem = "Could not save: ${failure.message}"
+                if (failure != null) {
+                    putBack()
+                    storageProblem = "Could not save: ${failure.message}"
+                }
                 refresh()
             }
         }
@@ -448,7 +452,7 @@ private fun Controls(
             onClick = { if (capture.recording) capture.stop() else capture.start(status) },
             modifier = Modifier.weight(1f),
         )
-        ReadyButton(capture.canMarkReady, onReady = capture::markReady, Modifier.weight(1f))
+        ReadyButton(capture.canMarkReady, capture.form.numbersValid, onReady = capture::markReady, Modifier.weight(1f))
     }
 }
 

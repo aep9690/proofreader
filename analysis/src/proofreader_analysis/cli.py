@@ -98,7 +98,7 @@ def rise_main(argv: list[str] | None = None) -> int:
         try:
             ready = load_ready(folder)
             if ready is not None:
-                marks.append(ready)
+                marks.append((folder.name, ready))
                 continue
             rec = load_recording(folder)
             recs.append((datetime.fromisoformat(str(rec.meta["started_at"])), rec))
@@ -121,7 +121,13 @@ def rise_main(argv: list[str] | None = None) -> int:
         print("no recording could be measured")
         return 1
 
-    ready_at = [bake.add_ready(m) for m in marks]
+    ready_at = []
+    for name, mark in marks:
+        when = bake.add_ready(mark)
+        if when is None:
+            print(f"{name}: skipped: not from this bake")
+        else:
+            ready_at.append(when)
     now = bake.volumes[-1][0]
     est = bake.estimate(args.target / 100, now)
     low, middle, high = (100 * r for r in est.rise)
@@ -129,9 +135,6 @@ def rise_main(argv: list[str] | None = None) -> int:
     print(f"target {args.target:.0f}%: {_when(est.target_time_h)}")
     print(f"chance of ever reaching it: {est.target_chance:.0%}")
     for hours in ready_at:
-        if hours < 0:
-            print("a ready mark is from before the first scan: ignored")
-            continue
         rise = bake.estimate(args.target / 100, hours).rise
         low, middle, high = (100 * r for r in rise)
         print(
