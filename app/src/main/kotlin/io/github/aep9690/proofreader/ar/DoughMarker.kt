@@ -46,8 +46,9 @@ class DoughMarker {
         y: Float,
     ) = request.set(Tap(floatArrayOf(x, y), System.nanoTime()))
 
-    /** Forgets the spot. */
+    /** Forgets the spot, and a tap still waiting for depth. */
     fun clear() {
+        request.set(null)
         clearRequested = true
     }
 

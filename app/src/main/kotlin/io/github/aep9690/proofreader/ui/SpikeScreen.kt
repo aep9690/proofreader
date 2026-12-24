@@ -304,8 +304,11 @@ private class Capture(
         renderer.dough.clear()
         val final = scanType?.let(::details) ?: writer.startDetails
         // Notes and temperature belong to one scan; the type and weight usually carry over.
-        notes.clearText()
-        tempF.clearText()
+        // After a storage error they were not saved, so they stay on screen.
+        if (writer.error == null) {
+            notes.clearText()
+            tempF.clearText()
+        }
         // App scope: the files are closed even if this screen is gone by then.
         appScope.launch { finish(writer, final) }
     }
