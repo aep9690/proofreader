@@ -54,7 +54,6 @@ import io.github.aep9690.proofreader.CoreStatus
 import io.github.aep9690.proofreader.ProofreaderApp
 import io.github.aep9690.proofreader.ar.ArController
 import io.github.aep9690.proofreader.ar.ArStatus
-import io.github.aep9690.proofreader.ar.CaptureSettings
 import io.github.aep9690.proofreader.ar.DepthRenderer
 import io.github.aep9690.proofreader.recording.RecordingMeta
 import io.github.aep9690.proofreader.recording.RecordingSummary
@@ -78,7 +77,7 @@ internal val Divider = Color(0xFF3A3A3A)
 private val OverlayScrim = Color(0x99000000)
 
 /**
- * Feasibility-spike screen: live camera with raw depth overlaid, capture settings, notes,
+ * Feasibility-spike screen: live camera with raw depth overlaid, scanning hints, notes,
  * Record/Stop, and the list of saved recordings (pull them with
  * `adb pull /sdcard/Download/Proofreader`).
  */
@@ -147,8 +146,6 @@ private class Capture(
 
     var problem by mutableStateOf<String?>(null)
     val notes = TextFieldState()
-    var settings by mutableStateOf(CaptureSettings())
-        private set
     var recording by mutableStateOf(false)
         private set
     var showDepth by mutableStateOf(true)
@@ -171,7 +168,6 @@ private class Capture(
                     outcome.message
                 }
             }
-        settings = controller.settings
         refresh()
     }
 
@@ -181,17 +177,6 @@ private class Capture(
         glView.onPause() // waits for the GL thread, so the session is no longer in use
         barometer.stop()
         controller.pause()
-    }
-
-    /** Switches capture settings: the camera restarts, which takes about a second. */
-    fun change(new: CaptureSettings) {
-        if (recording || controller.session == null) return
-        glView.onPause()
-        controller.pause()
-        val applied = controller.apply(new)
-        renderer.rebind = true
-        resume()
-        if (applied is ArController.Outcome.Problem) problem = applied.message
     }
 
     fun refresh() {
@@ -290,12 +275,6 @@ private fun DepthCapture(modifier: Modifier = Modifier) {
             StatusOverlay(status, capture.problem, Modifier.padding(8.dp))
         }
         Controls(capture, status)
-        SettingsRow(
-            settings = capture.settings,
-            cameraConfigs = capture.controller.cameraConfigs,
-            enabled = !capture.recording && capture.controller.session != null,
-            onChange = capture::change,
-        )
         NotesField(capture.notes)
         RecordingList(capture.saved, onDelete = capture::delete)
     }
@@ -372,6 +351,23 @@ private fun LifecycleEffects(
     }
 }
 
+/** Tells the user how to hold the phone, from the distance to what it points at. */
+private fun distanceHint(distanceMm: Int?): String =
+    when {
+        distanceMm == null -> "No distance: point at the dough"
+        distanceMm < MIN_DISTANCE_MM -> "${distanceMm / MM_PER_CM} cm: move back"
+        distanceMm > MAX_DISTANCE_MM -> "${distanceMm / MM_PER_CM} cm: move closer"
+        else -> "${distanceMm / MM_PER_CM} cm: good"
+    }
+
+// Depth-from-motion fails below about 20 cm, and noise grows with distance (docs/SPIKE.md).
+private const val MIN_DISTANCE_MM = 250
+private const val MAX_DISTANCE_MM = 400
+private const val MM_PER_CM = 10
+
+/** One slow circle around the bowl. Shorter sweeps gave unreliable volumes. */
+private const val SWEEP_SECONDS = 30
+
 @Composable
 private fun StatusOverlay(
     status: ArStatus,
@@ -385,13 +381,13 @@ private fun StatusOverlay(
             add(status.tracking)
             add(
                 if (status.hasDepth) {
-                    "Depth ${status.depthWidth}×${status.depthHeight}"
+                    distanceHint(status.distanceMm)
                 } else {
                     "Waiting for depth… move slowly"
                 },
             )
             if (status.framesWritten > 0 || status.framesDropped > 0) {
-                add("Recorded ${status.framesWritten} frames, dropped ${status.framesDropped}")
+                add("${status.recordingSeconds} s of about $SWEEP_SECONDS · dropped ${status.framesDropped}")
             }
         }
     Column(
@@ -399,7 +395,7 @@ private fun StatusOverlay(
             .background(OverlayScrim)
             .padding(6.dp),
     ) {
-        lines.forEach { BasicText(it, style = TextStyle(color = White, fontSize = 12.sp)) }
+        lines.forEach { BasicText(it, style = TextStyle(color = White, fontSize = 16.sp)) }
     }
 }
 

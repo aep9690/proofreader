@@ -174,6 +174,37 @@ pub fn depth_to_world_points(
     Ok(points)
 }
 
+/// Median depth of the middle third of a depth image (both ways), in millimetres: how far
+/// away the thing the camera points at is. `None` if no pixel there has a measurement.
+///
+/// # Errors
+/// [`CoreError::InvalidImageShape`] if the buffer is not a whole number of `width`-pixel rows.
+pub fn center_distance_mm(depth_mm: &[u16], width: usize) -> Result<Option<u16>, CoreError> {
+    if width == 0 || !depth_mm.len().is_multiple_of(width) {
+        return Err(CoreError::InvalidImageShape {
+            len: depth_mm.len(),
+            width,
+        });
+    }
+    let height = depth_mm.len() / width;
+    // Rounded outwards, so even a tiny image has a centre.
+    let (top, bottom) = (height / 3, height - height / 3);
+    let (left, right) = (width / 3, width - width / 3);
+    let mut centre: Vec<u16> = depth_mm
+        .chunks_exact(width)
+        .take(bottom)
+        .skip(top)
+        .flat_map(|row| row.iter().take(right).skip(left))
+        .copied()
+        .filter(|&d| d > 0)
+        .collect();
+    if centre.is_empty() {
+        return Ok(None);
+    }
+    let middle = centre.len() / 2;
+    Ok(Some(*centre.select_nth_unstable(middle).1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,6 +277,36 @@ mod tests {
         };
         let r = depth_to_world_points(&[1], &[0], 1, &K, &bad_pose, 0, 5.0);
         assert_eq!(r, Err(CoreError::InvalidPose));
+    }
+
+    #[test]
+    fn center_distance_ignores_edges_and_missing_pixels() {
+        // 6x3 image: the centre is columns 2-3 of row 1.
+        let mut depth = [900_u16; 18];
+        depth[8] = 0;
+        depth[9] = 310;
+        assert_eq!(center_distance_mm(&depth, 6), Ok(Some(310)));
+        depth[9] = 0;
+        assert_eq!(center_distance_mm(&depth, 6), Ok(None));
+        assert_eq!(center_distance_mm(&[], 6), Ok(None));
+    }
+
+    #[test]
+    fn center_distance_is_the_median() {
+        // 3x9 image: the centre is column 1 of rows 3-5.
+        let mut depth = [0_u16; 27];
+        depth[10] = 300;
+        depth[13] = 9000;
+        depth[16] = 320;
+        assert_eq!(center_distance_mm(&depth, 3), Ok(Some(320)));
+    }
+
+    #[test]
+    fn center_distance_rejects_bad_shapes() {
+        for width in [0, 2] {
+            let r = center_distance_mm(&[1, 2, 3], width);
+            assert!(matches!(r, Err(CoreError::InvalidImageShape { .. })));
+        }
     }
 
     #[test]

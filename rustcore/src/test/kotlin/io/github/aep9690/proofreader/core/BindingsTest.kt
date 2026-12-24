@@ -34,4 +34,12 @@ class BindingsTest {
     fun percentRise() {
         assertEquals(100.0, percentRise(1.5e-3, 3e-3), 1e-9)
     }
+
+    @Test
+    fun centerDistanceReadsLittleEndianDepth() {
+        val pixel310mm = byteArrayOf(0x36, 0x01)
+        assertEquals(310.toUShort(), centerDistanceMm(pixel310mm, 1u))
+        assertEquals(null, centerDistanceMm(byteArrayOf(0, 0), 1u))
+        assertThrows(MeasureException.InvalidImageShape::class.java) { centerDistanceMm(byteArrayOf(1), 1u) }
+    }
 }

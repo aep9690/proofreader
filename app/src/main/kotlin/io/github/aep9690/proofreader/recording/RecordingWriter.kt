@@ -47,8 +47,6 @@ class RecordingWriter private constructor(
 
     private val depthOut = open(RecordingFormat.DEPTH, "application/octet-stream")
     private val confOut = open(RecordingFormat.CONFIDENCE, "application/octet-stream")
-    private val smoothOut =
-        if (meta.settings.smoothDepth) open(RecordingFormat.SMOOTH_DEPTH, "application/octet-stream") else null
     private val csvOut = open(RecordingFormat.FRAMES, "text/csv")
     private val metaUri = insert(RecordingFormat.META, "application/json")
 
@@ -61,8 +59,6 @@ class RecordingWriter private constructor(
                     val index = written.get()
                     depthOut.write(frame.depth)
                     confOut.write(frame.confidence)
-                    // Keep frames aligned: a frame without smoothed depth gets zeros (= no data).
-                    smoothOut?.write(frame.smoothDepth ?: ByteArray(frame.depth.size))
                     frame.snapshot?.let { writeSnapshot(index, it) }
                     csvOut.write(RecordingFormat.csvRow(index, frame).toByteArray())
                     written.incrementAndGet()
@@ -73,12 +69,9 @@ class RecordingWriter private constructor(
             }
         }
 
-    /** Whether frames should carry ARCore's smoothed depth. */
-    val wantsSmoothDepth: Boolean get() = meta.settings.smoothDepth
-
     /** Queues a frame for writing. Never blocks; returns false if the frame was dropped. */
     fun offer(frame: FrameRecord): Boolean {
-        // A frame of another size (camera settings just changed) would corrupt the files.
+        // A frame of another size would corrupt the files.
         val fits = frame.depth.size == meta.depthWidth * meta.depthHeight * DEPTH_BYTES
         val ok = fits && error == null && queue.trySend(frame).isSuccess
         if (!ok) dropped.incrementAndGet()
@@ -93,7 +86,7 @@ class RecordingWriter private constructor(
         queue.close()
         drainJob.join()
         withContext(Dispatchers.IO) {
-            listOfNotNull(depthOut, confOut, smoothOut, csvOut).forEach { closeQuietly(it) }
+            listOf(depthOut, confOut, csvOut).forEach { closeQuietly(it) }
             if (error == null) {
                 writeMeta(meta.copy(notes = notes, frameCount = written.get(), droppedFrames = dropped.get()))
             }
