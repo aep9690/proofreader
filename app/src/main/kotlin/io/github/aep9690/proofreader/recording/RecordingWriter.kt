@@ -1,12 +1,8 @@
 package io.github.aep9690.proofreader.recording
 
-import android.content.ContentResolver
-import android.content.ContentValues
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
-import android.net.Uri
-import android.provider.MediaStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,13 +28,11 @@ import java.util.concurrent.atomic.AtomicInteger
  * then; [Recordings.recoverUnfinished] publishes it at the next start.
  */
 class RecordingWriter private constructor(
-    private val resolver: ContentResolver,
-    val name: String,
+    private val opened: Opened,
     private val meta: RecordingMeta,
     scope: CoroutineScope,
 ) {
     private val queue = Channel<FrameRecord>(capacity = QUEUE_FRAMES)
-    private val uris = mutableListOf<Uri>()
     private val written = AtomicInteger(0)
     private val dropped = AtomicInteger(0)
 
@@ -51,10 +45,9 @@ class RecordingWriter private constructor(
     val framesWritten: Int get() = written.get()
     val framesDropped: Int get() = dropped.get()
 
-    private val depthOut = open(RecordingFormat.DEPTH, "application/octet-stream")
-    private val confOut = open(RecordingFormat.CONFIDENCE, "application/octet-stream")
-    private val csvOut = open(RecordingFormat.FRAMES, "text/csv")
-    private val metaUri = insert(RecordingFormat.META, "application/json")
+    private val depthOut = opened.depth
+    private val confOut = opened.confidence
+    private val csvOut = opened.csv
 
     private val drainJob: Job =
         scope.launch(Dispatchers.IO) {
@@ -77,10 +70,8 @@ class RecordingWriter private constructor(
                 }
             } catch (e: IOException) {
                 fail(e)
-            } catch (e: IllegalStateException) {
-                fail(e) // MediaStore refuses an operation, e.g. its volume is gone
             } catch (e: IllegalArgumentException) {
-                fail(e) // MediaStore or the JPEG encoder rejects its input
+                fail(e) // the JPEG encoder rejects its input
             }
         }
 
@@ -114,72 +105,95 @@ class RecordingWriter private constructor(
         queue.close()
         drainJob.join()
         withContext(Dispatchers.IO) {
-            listOf(depthOut, confOut, csvOut).forEach { closeQuietly(it) }
-            try {
-                writeMeta(meta.copy(details = details, frameCount = written.get(), droppedFrames = dropped.get()))
-            } catch (e: IOException) {
-                if (error == null) error = e
-            } finally {
-                uris.forEach { publish(resolver, it) }
+            if (error == null) {
+                listOf(depthOut, confOut, csvOut).forEach { attempt { it.close() } }
+            } else {
+                // Not through the buffers: they would write a partly written block again.
+                opened.raw.forEach { attempt { it.close() } }
             }
+            // After an error, leave the first meta.json alone: rewriting it empties it first.
+            if (error == null) {
+                attempt {
+                    writeMeta(meta.copy(details = details, frameCount = written.get(), droppedFrames = dropped.get()))
+                }
+            }
+            opened.files.forEach { attempt { it.publish() } }
+        }
+    }
+
+    /** Runs [step]; a failure is noted in [error] but doesn't stop the steps after it. */
+    private fun attempt(step: () -> Unit) {
+        try {
+            step()
+        } catch (e: IOException) {
+            if (error == null) error = e
         }
     }
 
     private fun writeMeta(m: RecordingMeta) {
-        resolver.openOutputStream(metaUri, "wt")?.use { it.write(RecordingFormat.metaJson(m).toByteArray()) }
-            ?: throw IOException("cannot open meta.json")
+        opened.meta.open().use { it.write(RecordingFormat.metaJson(m).toByteArray()) }
     }
 
     private fun writeSnapshot(
         index: Int,
         snap: Snapshot,
     ) {
-        val uri = insert(RecordingFormat.snapshotName(index), "image/jpeg")
-        resolver.openOutputStream(uri, "w")?.use { out ->
+        opened.create(RecordingFormat.snapshotName(index), "image/jpeg").open().use { out ->
             YuvImage(snap.nv21(), ImageFormat.NV21, snap.width, snap.height, null)
                 .compressToJpeg(Rect(0, 0, snap.width, snap.height), JPEG_QUALITY, out)
-        } ?: throw IOException("cannot open snapshot $index")
+        }
     }
 
-    private fun insert(
-        file: String,
-        mime: String,
-    ): Uri {
-        val values =
-            ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, file)
-                put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, "$ROOT/$name/")
-                // Hidden from other apps until finish() so nobody reads a half-written file.
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
+    /** The recording's files. If one can't be created, the ones before it are removed again. */
+    private class Opened(
+        private val store: RecordingFiles,
+    ) {
+        val files = mutableListOf<RecordingFile>()
+        val raw = mutableListOf<OutputStream>()
+        val depth: OutputStream
+        val confidence: OutputStream
+        val csv: OutputStream
+        val meta: RecordingFile
+
+        init {
+            try {
+                depth = stream(RecordingFormat.DEPTH, "application/octet-stream")
+                confidence = stream(RecordingFormat.CONFIDENCE, "application/octet-stream")
+                csv = stream(RecordingFormat.FRAMES, "text/csv")
+                meta = create(RecordingFormat.META, "application/json")
+            } catch (e: IOException) {
+                raw.forEach { out -> cleanUp(e) { out.close() } }
+                files.forEach { file -> cleanUp(e) { file.delete() } }
+                throw e
             }
-        val uri =
-            resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: throw IOException("MediaStore refused to create $file")
-        uris += uri
-        return uri
-    }
+        }
 
-    private fun open(
-        file: String,
-        mime: String,
-    ): OutputStream {
-        val uri = insert(file, mime)
-        val raw = resolver.openOutputStream(uri, "w") ?: throw IOException("cannot open $file")
-        return BufferedOutputStream(raw, STREAM_BUFFER_BYTES)
-    }
+        fun create(
+            file: String,
+            mime: String,
+        ): RecordingFile = store.create(file, mime).also { files += it }
 
-    private fun closeQuietly(out: OutputStream) {
-        try {
-            out.close()
-        } catch (e: IOException) {
-            if (error == null) error = e
+        private fun stream(
+            file: String,
+            mime: String,
+        ): OutputStream {
+            val out = create(file, mime).open().also { raw += it }
+            return BufferedOutputStream(out, STREAM_BUFFER_BYTES)
+        }
+
+        private fun cleanUp(
+            cause: IOException,
+            step: () -> Unit,
+        ) {
+            try {
+                step()
+            } catch (e: IOException) {
+                cause.addSuppressed(e)
+            }
         }
     }
 
     companion object {
-        const val ROOT = "Download/Proofreader"
-
         /** ~2 s of frames at 30 fps; at ~150 kB per frame that is ~9 MB of RAM at most. */
         private const val QUEUE_FRAMES = 64
         private const val STREAM_BUFFER_BYTES = 1 shl 20
@@ -187,21 +201,12 @@ class RecordingWriter private constructor(
         private const val DEPTH_BYTES = 2
         private const val FLUSH_INTERVAL_NS = 1_000_000_000L
 
-        /** Makes a finished file visible to other apps (and exempt from pending-file cleanup). */
-        internal fun publish(
-            resolver: ContentResolver,
-            uri: Uri,
-        ) {
-            val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-            resolver.update(uri, done, null, null)
-        }
-
         /** Creates the files and starts the background writer. Call off the main thread. */
+        @Throws(IOException::class)
         fun start(
-            resolver: ContentResolver,
-            name: String,
+            files: RecordingFiles,
             meta: RecordingMeta,
             scope: CoroutineScope,
-        ): RecordingWriter = RecordingWriter(resolver, name, meta, scope)
+        ): RecordingWriter = RecordingWriter(Opened(files), meta, scope)
     }
 }
