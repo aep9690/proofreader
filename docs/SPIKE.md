@@ -56,7 +56,8 @@ jumped; redo that sweep. For each recording:
 
 - Pick the scan type: *Empty bowl*, *Start*, *Rising*, *Done* or *Other*. It stays selected for the
   next recording, so change it as the rise goes on. The time is saved automatically.
-- Tap the middle of the dough once, so the analysis knows where it is.
+- Tap the middle of the dough before each recording, so the analysis knows where it is. Stop clears
+  the mark.
 - Enter the dough weight (kept for the next recording) and, if you measured it, the dough's
   temperature in °F (saved as °C, cleared after each recording).
 

@@ -75,12 +75,11 @@ class DepthRenderer(
     val dough = DoughMarker()
     private val doughViewFlow = MutableStateFlow<ViewPoint?>(null)
 
-    /** Where the tapped spot is on the camera view, updated every frame; null if not visible. */
+    /** Where the tapped spot is on the camera view, updated every frame; null if behind the camera. */
     val doughOnView: StateFlow<ViewPoint?> = doughViewFlow
 
     private val jumpWatch = JumpWatch()
     private var jumped = false
-    private var tapMissed = false
 
     private var cameraTexture = 0
     private var depthTexture = 0
@@ -151,6 +150,7 @@ class DepthRenderer(
         noteWriter()
         if (jumpWatch.jumped(frame) && timedWriter != null) jumped = true
         val depth = trace("Proofreader.depth") { acquireDepth(session, frame) }
+        if (depth == null) dough.update(session, frame, null, 0)
         draw(depth != null)
         publishStatus(frame, depth)
         doughViewFlow.value = dough.onView(frame.camera)
@@ -171,7 +171,7 @@ class DepthRenderer(
     ): Depth? {
         val depth = copyDepth(frame) ?: return null
         upload(depth)
-        tapMissed = !dough.update(session, frame, depth.depth, depth.width) || (tapMissed && dough.world() == null)
+        dough.update(session, frame, depth.depth, depth.width)
         if (depth.timestampNs != lastDepthTimestamp) {
             lastDepthTimestamp = depth.timestampNs
             record(frame, depth)
@@ -321,7 +321,7 @@ class DepthRenderer(
                 depthHeight = depth?.height ?: statusFlow.value.depthHeight,
                 distanceMm = depth?.let { distance(it) },
                 doughMarked = dough.world() != null,
-                tapMissed = tapMissed,
+                tapMissed = dough.justMissed,
                 jumped = jumped,
                 framesWritten = w?.framesWritten ?: 0,
                 framesDropped = w?.framesDropped ?: 0,

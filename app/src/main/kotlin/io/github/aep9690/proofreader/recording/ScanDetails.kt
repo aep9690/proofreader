@@ -22,7 +22,8 @@ data class ScanDetails(
 
 /** Reads the number fields of the capture screen. */
 object ScanInput {
-    private val WEIGHT_G = 1.0..20_000.0
+    /** The lower limit also catches "1,080", which reads as 1.08. */
+    private val WEIGHT_G = 50.0..20_000.0
     private val TEMP_F = 30.0..130.0
     private const val F_AT_0_C = 32
     private const val F_PER_C = 1.8
