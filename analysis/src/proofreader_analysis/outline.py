@@ -10,8 +10,9 @@ def dough_mask(
 ) -> npt.NDArray[np.bool_] | None:
     """Mark the dough in an H x W x 3 photo, given a point on it.
 
-    ``seed`` is (across, down) as fractions of the photo's size. The mask is about 160 pixels
-    wide. Returns None if the seed is outside the photo or everything looks like dough.
+    ``seed`` is (across, down) as fractions of the photo's size. The mask is at most
+    160 pixels on its longer side. Returns None if the seed is outside the photo or the dough
+    can't be told from its background.
     """
     if rgb.ndim != 3 or rgb.shape[2] != 3:
         raise ValueError(f"expected an H x W x 3 image, got shape {rgb.shape}")

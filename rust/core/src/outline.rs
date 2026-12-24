@@ -1,18 +1,20 @@
 //! Finds the dough in a camera photo, starting from a point known to be on it.
 //!
-//! The photo is shrunk to about 160 pixels wide. Two colour models (small sets of Gaussians),
+//! The photo is shrunk to at most 160 pixels on its longer side. Two colour models (small sets of Gaussians),
 //! one for the dough and one for everything else, label each pixel, and are then refitted to
-//! the result a few times. Colour counts more than brightness, so shaded dough stays dough.
+//! the result a few times. Colour counts more than brightness, which helps to keep shaded dough.
 //! The outline is the connected region around the starting point.
 
 use crate::CoreError;
 
-/// Shrunk image width aimed for, pixels.
-const TARGET_WIDTH: usize = 160;
+/// Longest side of the shrunk image, pixels.
+const MAX_SIDE: usize = 160;
 /// Radius of the first dough guess around the starting point, shrunk pixels.
 const SEED_RADIUS: f32 = 6.0;
 /// Refits of the colour models.
 const ROUNDS: usize = 6;
+/// A smaller result, in shrunk pixels, is only the starting disc: nothing was found.
+const MIN_DOUGH: usize = 60;
 const DOUGH_COLOURS: usize = 2;
 const OTHER_COLOURS: usize = 5;
 /// Weight of brightness and of texture against the two colour channels.
@@ -26,7 +28,8 @@ const EVIDENCE_LIMIT: f32 = 8.0;
 /// Lightness, two colour channels (CIE Lab) and local texture, weighted.
 type Feature = [f32; 4];
 
-/// Which pixels of the shrunk photo show dough.
+/// Which pixels of the shrunk photo show dough. Each mask pixel is a square block of photo pixels;
+/// up to one block at the photo's right and bottom edges is left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DoughMask {
     /// Mask width, pixels.
@@ -40,7 +43,8 @@ pub struct DoughMask {
 /// Finds the dough in a packed 8-bit sRGB photo. `(u, v)` is a point on the dough, as
 /// fractions (0 to 1) of the image's width and height.
 ///
-/// Returns `None` if the point is outside the image, or no background is left to compare with.
+/// Returns `None` if the point is outside the image, or if the dough can't be told from its
+/// background.
 ///
 /// # Errors
 /// [`CoreError::InvalidImageShape`] if `rgb` isn't whole rows of `width` pixels, or the image is
@@ -106,6 +110,9 @@ pub fn dough_mask(
         dough = grid.fill_holes(&grid.connected(&opened, [seed]));
         other = grid.grow(&dough, 2).iter().map(|&m| !m).collect();
     }
+    if dough.iter().filter(|&&d| d).count() < MIN_DOUGH {
+        return Ok(None);
+    }
     Ok(Some(DoughMask {
         width: grid.w,
         height: grid.h,
@@ -117,10 +124,11 @@ pub fn dough_mask(
 /// edges are dropped.
 #[allow(clippy::cast_precision_loss)] // blocks are far below 2^24 pixels
 fn shrink(pixels: &[[u8; 3]], width: usize) -> (Vec<[f32; 3]>, Grid) {
-    let block = width.div_ceil(TARGET_WIDTH).min(pixels.len() / width);
+    let height = pixels.len() / width;
+    let block = width.max(height).div_ceil(MAX_SIDE).min(width.min(height));
     let grid = Grid {
         w: width / block,
-        h: pixels.len() / width / block,
+        h: height / block,
     };
     let linear: Vec<f32> = (0..=u8::MAX).map(srgb_to_linear).collect();
     let mut sums = vec![[0.0_f32; 3]; grid.w * grid.h];
@@ -200,7 +208,7 @@ struct Gaussian {
 }
 
 impl ColourModel {
-    /// Fits `k` colours to the selected pixels by k-means; `None` with fewer than 5 pixels.
+    /// Fits `k` colours to the selected pixels by k-means; `None` if no colour has 5 pixels.
     #[allow(clippy::cast_precision_loss)] // at most a few 10,000 pixels
     fn fit(features: &[Feature], selected: &[bool], k: usize) -> Option<Self> {
         let chosen: Vec<Feature> = features
@@ -462,6 +470,76 @@ mod tests {
     }
 
     #[test]
+    fn colours_match_known_lab_values() {
+        // sRGB red and mid grey, D65.
+        let of = |rgb: [u8; 3]| lab(rgb.map(srgb_to_linear));
+        for (rgb, known) in [
+            ([255, 0, 0], [53.2, 80.1, 67.2]),
+            ([128, 128, 128], [53.6, 0.0, 0.0]),
+        ] {
+            for (a, b) in of(rgb).iter().zip(known) {
+                assert!((a - b).abs() < 0.3, "{rgb:?}: {a} against {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn finds_nothing_when_all_looks_the_same() {
+        for value in [0, 128, 255] {
+            let rgb = vec![value; 160 * 90 * 3];
+            assert_eq!(dough_mask(&rgb, 160, (0.5, 0.5)), Ok(None), "{value}");
+        }
+    }
+
+    /// A dark spot on the dough is part of it; a second lump beside it isn't.
+    #[test]
+    fn fills_spots_and_ignores_other_lumps() {
+        let mut rgb = photo(200.0, 180.0, 90.0);
+        let other = photo(520.0, 180.0, 60.0);
+        for y in 0..H {
+            for x in 0..W {
+                let i = 3 * (y * W + x);
+                if x > 400 {
+                    rgb[i..i + 3].copy_from_slice(&other[i..i + 3]);
+                } else if (190..215).contains(&x) && (200..225).contains(&y) {
+                    rgb[i..i + 3].fill(20);
+                }
+            }
+        }
+        let mask = dough_mask(&rgb, W, (0.28, 0.42)).unwrap().unwrap();
+        let o = overlap(&mask, 200.0, 180.0, 90.0);
+        assert!(o > 0.92, "overlap {o}");
+    }
+
+    #[test]
+    fn grid_operations() {
+        let grid = Grid { w: 6, h: 5 };
+        let read = |s: &str| s.chars().filter(|c| *c != ' ').map(|c| c == '#').collect();
+        let ring: Vec<bool> = read("#.... . .###.. .#.#.. .###.. ......");
+        let filled: Vec<bool> = read("#..... .###.. .###.. .###.. ......");
+        assert_eq!(grid.fill_holes(&ring), filled);
+        let block: Vec<bool> = read("...... .###.. .###.. .###.. ......");
+        assert_eq!(grid.connected(&filled, [14]), block);
+        let centre: Vec<bool> = read("...... ...... ..#... ...... ......");
+        assert_eq!(grid.erode(&block, 1), centre);
+        let cross: Vec<bool> = read("...... ..#... .###.. ..#... ......");
+        assert_eq!(grid.grow(&centre, 1), cross);
+        // The image edge doesn't eat into a region that touches it.
+        assert_eq!(grid.erode(&[true; 30], 3), [true; 30]);
+        // Growing doesn't wrap from one row to the next.
+        let edge: Vec<bool> = read(".....# ...... ...... ...... ......");
+        let grown: Vec<bool> = read("....## .....# ...... ...... ......");
+        assert_eq!(grid.grow(&edge, 1), grown);
+    }
+
+    #[test]
+    fn long_images_are_shrunk_too() {
+        let rgb = vec![90; 16 * 40_000 * 3];
+        let (small, grid) = shrink(rgb.as_chunks::<3>().0, 16);
+        assert_eq!((grid.w, grid.h, small.len()), (1, 2500, 2500));
+    }
+
+    #[test]
     fn rejects_bad_input() {
         let rgb = photo(300.0, 170.0, 100.0);
         assert_eq!(dough_mask(&rgb, W, (1.0, 0.5)), Ok(None));
@@ -480,8 +558,8 @@ mod tests {
         #![proptest_config(ProptestConfig::with_cases(48))]
         #[test]
         fn never_panics(
-            w in 16_usize..60, h in 16_usize..60, u in 0.0_f32..1.0, v in 0.0_f32..1.0,
-            pixels in prop::collection::vec(any::<u8>(), 60 * 60 * 3),
+            w in 16_usize..400, h in 16_usize..60, u in 0.0_f32..1.0, v in 0.0_f32..1.0,
+            pixels in prop::collection::vec(any::<u8>(), 400 * 60 * 3),
         ) {
             if let Some(m) = dough_mask(&pixels[..w * h * 3], w, (u, v)).unwrap() {
                 prop_assert_eq!(m.inside.len(), m.width * m.height);

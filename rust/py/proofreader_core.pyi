@@ -42,5 +42,7 @@ def scale_intrinsics(
 def dough_mask(rgb: Buffer, width: int, seed: tuple[float, float]) -> tuple[int, int, bytes] | None:
     """Find the dough in a packed uint8 RGB photo from a point on it (fractions of width, height).
 
-    Returns (width, height, one byte per mask pixel) of a mask about 160 pixels wide.
+    Returns (width, height, one byte per mask pixel) of a mask at most 160 pixels on its
+    longer side, or None if the seed is outside the photo or the dough can't be told from its
+    background.
     """
