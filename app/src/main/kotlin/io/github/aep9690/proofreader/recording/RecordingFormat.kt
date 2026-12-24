@@ -15,7 +15,6 @@ object RecordingFormat {
     const val META = "meta.json"
     const val FRAMES = "frames.csv"
     const val DEPTH = "depth.u16"
-    const val SMOOTH_DEPTH = "depth_smooth.u16"
     const val CONFIDENCE = "confidence.u8"
 
     /** One camera snapshot about this often while recording. */
@@ -64,7 +63,7 @@ object RecordingFormat {
             append(index).append(',')
             append(frame.frameTimestampNs).append(',')
             append(frame.depthTimestampNs).append(',')
-            append(if (frame.smoothDepth != null) frame.smoothTimestampNs else 0L)
+            append(0) // smooth_timestamp_ns: smoothed depth is no longer recorded
             for (v in frame.translation) append(',').append(v)
             for (v in frame.rotation) append(',').append(v)
             appendIntrinsics(frame.image)
@@ -94,7 +93,7 @@ object RecordingFormat {
             field("depth_mode", jsonString(meta.settings.depthMode))
             field("focus_mode", jsonString(meta.settings.focusMode))
             field("camera", meta.settings.camera?.let(::cameraJson) ?: "null")
-            field("smooth_depth", meta.settings.smoothDepth.toString())
+            field("smooth_depth", "false")
             field("snapshot_interval_ms", SNAPSHOT_INTERVAL_MS.toString())
             field("barometer", meta.barometer?.let(::jsonString) ?: "null")
             field("depth_width", meta.depthWidth.toString())
@@ -232,9 +231,6 @@ class FrameRecord(
     val depth: ByteArray,
     /** Confidence image, uint8, tightly packed. */
     val confidence: ByteArray,
-    /** ARCore's smoothed depth (same layout as [depth]); null if not available for this frame. */
-    val smoothDepth: ByteArray? = null,
-    val smoothTimestampNs: Long = 0,
     val snapshot: Snapshot? = null,
     /** Latest barometer reading, hPa; NaN if none. */
     val pressureHpa: Float = Float.NaN,
@@ -253,15 +249,7 @@ data class CameraInfo(
     val stereo: Boolean = false,
     /** Camera2 id of the physical camera. */
     val cameraId: String = "",
-) {
-    val label: String
-        get() {
-            val fps = if (fpsMin == fpsMax) "$fpsMax" else "$fpsMin–$fpsMax"
-            val tof = if (depthSensor) " · depth sensor" else ""
-            val dual = if (stereo) " · stereo" else ""
-            return "$imageWidth×$imageHeight · tex $textureWidth×$textureHeight · $fps fps$tof$dual"
-        }
-}
+)
 
 /** Capture settings in effect for a recording, as stored in meta.json. */
 data class SettingsMeta(
@@ -270,8 +258,6 @@ data class SettingsMeta(
     /** "auto" or "fixed". */
     val focusMode: String,
     val camera: CameraInfo?,
-    /** Whether depth_smooth.u16 is written. */
-    val smoothDepth: Boolean,
 )
 
 /** Contents of meta.json. */

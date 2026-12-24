@@ -119,3 +119,22 @@ pub fn volume_between(
 pub fn percent_rise(initial_m3: f64, volume_m3: f64) -> Result<f64, MeasureError> {
     Ok(proofreader_core::percent_rise(initial_m3, volume_m3)?)
 }
+
+/// See [`proofreader_core::center_distance_mm`]. `depth` is the image as recorded:
+/// little-endian `u16` millimetres, tightly packed.
+///
+/// # Errors
+/// [`MeasureError::InvalidImageShape`] if the buffer is not a whole number of rows.
+#[uniffi::export]
+#[allow(clippy::needless_pass_by_value)] // uniffi passes owned values across the FFI
+pub fn center_distance_mm(depth: Vec<u8>, width: u32) -> Result<Option<u16>, MeasureError> {
+    let (pixels, rest) = depth.as_chunks::<2>();
+    if !rest.is_empty() {
+        return Err(MeasureError::InvalidImageShape {
+            len: pixels.len() as u64,
+            width: u64::from(width),
+        });
+    }
+    let mm: Vec<u16> = pixels.iter().map(|&b| u16::from_le_bytes(b)).collect();
+    Ok(proofreader_core::center_distance_mm(&mm, width as usize)?)
+}

@@ -13,6 +13,8 @@ import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.CameraNotAvailableException
 import com.google.ar.core.exceptions.NotYetAvailableException
 import com.google.ar.core.exceptions.ResourceExhaustedException
+import io.github.aep9690.proofreader.core.MeasureException
+import io.github.aep9690.proofreader.core.centerDistanceMm
 import io.github.aep9690.proofreader.recording.FrameRecord
 import io.github.aep9690.proofreader.recording.Intrinsics
 import io.github.aep9690.proofreader.recording.RecordingFormat
@@ -31,8 +33,12 @@ data class ArStatus(
     val tracking: String = "Starting camera…",
     val depthWidth: Int = 0,
     val depthHeight: Int = 0,
+    /** Median distance to what the camera points at, millimetres; null without depth there. */
+    val distanceMm: Int? = null,
     val framesWritten: Int = 0,
     val framesDropped: Int = 0,
+    /** Time since the current recording started; 0 when not recording. */
+    val recordingSeconds: Int = 0,
     val error: String? = null,
 ) {
     val hasDepth: Boolean get() = depthWidth > 0
@@ -55,9 +61,6 @@ class DepthRenderer(
 
     @Volatile var showDepth: Boolean = true
 
-    /** Set after the session's camera configuration changed: rebinds the texture and geometry. */
-    @Volatile var rebind: Boolean = false
-
     private val statusFlow = MutableStateFlow(ArStatus())
     val status: StateFlow<ArStatus> = statusFlow
 
@@ -71,6 +74,8 @@ class DepthRenderer(
     private var lastDepthTimestamp = -1L
     private var lastStatusNs = 0L
     private var lastSnapshotNs = 0L
+    private var timedWriter: RecordingWriter? = null
+    private var recordingStartNs = 0L
     private var depthUpload: ByteBuffer = ByteBuffer.allocateDirect(0)
     private var confUpload: ByteBuffer = ByteBuffer.allocateDirect(0)
 
@@ -109,9 +114,8 @@ class DepthRenderer(
     override fun onDrawFrame(gl: GL10?) {
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
         val session = session ?: return
-        val rebound = textureBoundToSession !== session || rebind
+        val rebound = textureBoundToSession !== session
         if (rebound) {
-            rebind = false
             session.setCameraTextureName(cameraTexture)
             session.setDisplayGeometry(displayRotation(), viewportWidth, viewportHeight)
             textureBoundToSession = session
@@ -175,14 +179,6 @@ class DepthRenderer(
         val camera = frame.camera
         if (camera.trackingState != TrackingState.TRACKING) return
         val pose = camera.pose
-        val smooth =
-            if (writer.wantsSmoothDepth) {
-                trace(
-                    "Proofreader.smoothDepth",
-                ) { smoothDepth(frame, depth) }
-            } else {
-                null
-            }
         writer.offer(
             FrameRecord(
                 frameTimestampNs = frame.timestamp,
@@ -193,28 +189,11 @@ class DepthRenderer(
                 texture = intrinsics(camera.textureIntrinsics),
                 depth = depth.depth,
                 confidence = depth.confidence,
-                smoothDepth = smooth?.second,
-                smoothTimestampNs = smooth?.first ?: 0L,
                 snapshot = trace("Proofreader.snapshot") { snapshotIfDue(frame) },
                 pressureHpa = pressureHpa(),
             ),
         )
     }
-
-    /** ARCore's smoothed depth for this frame, if it matches the raw depth's size. */
-    private fun smoothDepth(
-        frame: Frame,
-        raw: Depth,
-    ): Pair<Long, ByteArray>? =
-        try {
-            frame.acquireDepthImage16Bits().use { d ->
-                if (d.width != raw.width || d.height != raw.height) return null
-                val p = d.planes[0]
-                d.timestamp to RecordingFormat.packPlane(p.buffer, p.rowStride, d.width, d.height, DEPTH_BYTES)
-            }
-        } catch (_: NotYetAvailableException) {
-            null
-        }
 
     /**
      * A copy of the CPU camera image, at most once per [RecordingFormat.SNAPSHOT_INTERVAL_MS].
@@ -317,13 +296,19 @@ class DepthRenderer(
                 else -> "Tracking stopped"
             }
         val w = writer
+        if (w !== timedWriter) {
+            timedWriter = w
+            recordingStartNs = now
+        }
         statusFlow.value =
             ArStatus(
                 tracking = tracking,
                 depthWidth = depth?.width ?: statusFlow.value.depthWidth,
                 depthHeight = depth?.height ?: statusFlow.value.depthHeight,
+                distanceMm = depth?.let { distance(it) },
                 framesWritten = w?.framesWritten ?: 0,
                 framesDropped = w?.framesDropped ?: 0,
+                recordingSeconds = if (w == null) 0 else ((now - recordingStartNs) / NS_PER_S).toInt(),
                 error = w?.error?.let { "Recording failed: ${it.message}" },
             )
     }
@@ -331,10 +316,21 @@ class DepthRenderer(
     private companion object {
         const val STATUS_INTERVAL_NS = 200_000_000L
         const val NS_PER_MS = 1_000_000L
+        const val NS_PER_S = 1_000_000_000L
         const val TEXTURE_COUNT = 3 // camera, depth, confidence
         const val DEPTH_BYTES = 2 // uint16 millimetres
         const val CONFIDENCE_BYTES = 1
         const val QUAD_VERTICES = 4 // full-screen quad as a triangle strip
+
+        /** Null too when the Rust core did not load: the screen reports that, recording still works. */
+        fun distance(depth: Depth): Int? =
+            try {
+                centerDistanceMm(depth.depth, depth.width.toUInt())?.toInt()
+            } catch (_: MeasureException) {
+                null
+            } catch (_: LinkageError) {
+                null
+            }
 
         fun configureTexture(
             target: Int,

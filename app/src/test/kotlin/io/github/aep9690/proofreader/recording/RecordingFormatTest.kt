@@ -8,7 +8,6 @@ import java.nio.ByteBuffer
 
 class RecordingFormatTest {
     private fun frame(
-        smooth: ByteArray? = null,
         snapshot: Snapshot? = null,
         pressure: Float = Float.NaN,
     ) = FrameRecord(
@@ -20,13 +19,11 @@ class RecordingFormatTest {
         texture = Intrinsics(500f, 500f, 480f, 270f, 960, 540),
         depth = ByteArray(0),
         confidence = ByteArray(0),
-        smoothDepth = smooth,
-        smoothTimestampNs = 119,
         snapshot = snapshot,
         pressureHpa = pressure,
     )
 
-    private val settings = SettingsMeta("automatic", "auto", null, smoothDepth = true)
+    private val settings = SettingsMeta("raw_depth_only", "auto", null)
 
     @Test
     fun csvRowMatchesHeaderColumns() {
@@ -40,9 +37,9 @@ class RecordingFormatTest {
     }
 
     @Test
-    fun csvRowMarksSmoothDepthAndSnapshot() {
-        val row = RecordingFormat.csvRow(0, frame(ByteArray(2), Snapshot(emptyList(), 2, 2)))
-        assertTrue(row.startsWith("0,123,120,119,"))
+    fun csvRowMarksSnapshot() {
+        val row = RecordingFormat.csvRow(0, frame(Snapshot(emptyList(), 2, 2)))
+        assertTrue(row.startsWith("0,123,120,0,"))
         assertTrue(row.endsWith(",1,\n"))
     }
 
@@ -77,10 +74,10 @@ class RecordingFormatTest {
         assertTrue(json.contains(""""stereo": false, "camera_id": "0"}"""))
         assertTrue(json.contains(""""device": "Pixel \"11\" Pro","""))
         assertTrue(json.contains(""""notes": "box, 40 cm","""))
-        assertTrue(json.contains(""""depth_mode": "automatic","""))
+        assertTrue(json.contains(""""depth_mode": "raw_depth_only","""))
         assertTrue(json.contains(""""texture_width": 1920,"""))
         assertTrue(json.contains(""""depth_sensor": false, """))
-        assertTrue(json.contains(""""smooth_depth": true,"""))
+        assertTrue(json.contains(""""smooth_depth": false,"""))
         assertTrue(json.contains(""""frame_count": null,"""))
         assertTrue(json.endsWith(""""dropped_frames": null""" + "\n}\n"))
     }
@@ -88,14 +85,6 @@ class RecordingFormatTest {
     @Test
     fun pressureIsWrittenWhenPresent() {
         assertTrue(RecordingFormat.csvRow(0, frame(pressure = 1013.25f)).endsWith(",0,1013.25\n"))
-    }
-
-    @Test
-    fun cameraLabelIsReadable() {
-        assertEquals(
-            "640×480 · tex 1920×1080 · 30 fps",
-            CameraInfo(640, 480, 1920, 1080, 30, 30, depthSensor = false).label,
-        )
     }
 
     @Test
