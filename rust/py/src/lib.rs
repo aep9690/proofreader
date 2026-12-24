@@ -106,6 +106,23 @@ fn depth_to_world_points<'py>(
     Ok(PyBytes::new(py, &bytes))
 }
 
+/// Finds the dough in a packed uint8 RGB photo from a point on it, `(u, v)` as fractions of the
+/// width and height. Returns `(width, height, mask)`, one byte per mask pixel, or `None`.
+#[pyfunction]
+fn dough_mask<'py>(
+    py: Python<'py>,
+    rgb: &Bound<'py, PyAny>,
+    width: usize,
+    seed: (f32, f32),
+) -> PyResult<Option<(usize, usize, Bound<'py, PyBytes>)>> {
+    let rgb = PyBuffer::<u8>::get(rgb)?.to_vec(py)?;
+    let mask = core_algos::dough_mask(&rgb, width, seed).map_err(to_py_err)?;
+    Ok(mask.map(|m| {
+        let bytes: Vec<u8> = m.inside.iter().map(|&b| u8::from(b)).collect();
+        (m.width, m.height, PyBytes::new(py, &bytes))
+    }))
+}
+
 /// Rescales `(fx, fy, cx, cy)` from image size `from_size` to `to_size` (each `(width, height)`).
 #[pyfunction]
 fn scale_intrinsics(
@@ -130,5 +147,6 @@ fn py_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(percent_rise, m)?)?;
     m.add_function(wrap_pyfunction!(depth_to_world_points, m)?)?;
     m.add_function(wrap_pyfunction!(scale_intrinsics, m)?)?;
+    m.add_function(wrap_pyfunction!(dough_mask, m)?)?;
     Ok(())
 }

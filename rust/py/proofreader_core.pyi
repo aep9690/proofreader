@@ -38,3 +38,9 @@ def scale_intrinsics(
     to_size: tuple[int, int],
 ) -> tuple[float, float, float, float]:
     """Rescale (fx, fy, cx, cy) from one image size (width, height) to another (uniform scale, centre crop)."""
+
+def dough_mask(rgb: Buffer, width: int, seed: tuple[float, float]) -> tuple[int, int, bytes] | None:
+    """Find the dough in a packed uint8 RGB photo from a point on it (fractions of width, height).
+
+    Returns (width, height, one byte per mask pixel) of a mask about 160 pixels wide.
+    """
