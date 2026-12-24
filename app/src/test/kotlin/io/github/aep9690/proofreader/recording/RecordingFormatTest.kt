@@ -8,9 +8,9 @@ import java.nio.ByteBuffer
 
 class RecordingFormatTest {
     private fun frame(
-        smooth: ByteArray? = null,
         snapshot: Snapshot? = null,
         pressure: Float = Float.NaN,
+        dough: FloatArray? = null,
     ) = FrameRecord(
         frameTimestampNs = 123,
         depthTimestampNs = 120,
@@ -20,30 +20,29 @@ class RecordingFormatTest {
         texture = Intrinsics(500f, 500f, 480f, 270f, 960, 540),
         depth = ByteArray(0),
         confidence = ByteArray(0),
-        smoothDepth = smooth,
-        smoothTimestampNs = 119,
         snapshot = snapshot,
         pressureHpa = pressure,
+        dough = dough,
     )
 
-    private val settings = SettingsMeta("automatic", "auto", null, smoothDepth = true)
+    private val settings = SettingsMeta("raw_depth_only", "auto", null)
 
     @Test
     fun csvRowMatchesHeaderColumns() {
         val row = RecordingFormat.csvRow(7, frame())
-        assertEquals(RecordingFormat.FRAME_COLUMNS.size, row.trimEnd().split(',').size)
+        assertEquals(RecordingFormat.FRAME_COLUMNS.size, row.trimEnd('\n').split(',').size)
         assertEquals(
             "7,123,120,0,0.1,-0.2,1.5,0.0,0.0,0.0,1.0,1000.5,1001.0,960.0,720.25,1920,1440," +
-                "500.0,500.0,480.0,270.0,960,540,0,\n",
+                "500.0,500.0,480.0,270.0,960,540,0,,,,\n",
             row,
         )
     }
 
     @Test
-    fun csvRowMarksSmoothDepthAndSnapshot() {
-        val row = RecordingFormat.csvRow(0, frame(ByteArray(2), Snapshot(emptyList(), 2, 2)))
-        assertTrue(row.startsWith("0,123,120,119,"))
-        assertTrue(row.endsWith(",1,\n"))
+    fun csvRowMarksSnapshot() {
+        val row = RecordingFormat.csvRow(0, frame(Snapshot(emptyList(), 2, 2)))
+        assertTrue(row.startsWith("0,123,120,0,"))
+        assertTrue(row.endsWith(",1,,,,\n"))
     }
 
     @Test
@@ -51,7 +50,7 @@ class RecordingFormatTest {
         assertEquals(
             "index,frame_timestamp_ns,depth_timestamp_ns,smooth_timestamp_ns,tx,ty,tz,qx,qy,qz,qw," +
                 "fx,fy,cx,cy,image_width,image_height,tex_fx,tex_fy,tex_cx,tex_cy,tex_width,tex_height," +
-                "snapshot,pressure_hpa\n",
+                "snapshot,pressure_hpa,dough_x,dough_y,dough_z\n",
             RecordingFormat.CSV_HEADER,
         )
     }
@@ -65,37 +64,39 @@ class RecordingFormatTest {
                     "0.1.5",
                     "Pixel \"11\" Pro",
                     "2026-12-17T07:00:00Z",
-                    "box, 40 cm",
+                    ScanDetails(ScanType.START, "box, 40 cm", doughWeightG = 1080.0),
                     settings.copy(camera = camera),
                     "Bosch BMP390",
                     160,
                     90,
                 ),
             )
-        assertTrue(json.contains(""""format_version": 3,"""))
+        assertTrue(json.contains(""""format_version": 4,"""))
         assertTrue(json.contains(""""barometer": "Bosch BMP390","""))
         assertTrue(json.contains(""""stereo": false, "camera_id": "0"}"""))
         assertTrue(json.contains(""""device": "Pixel \"11\" Pro","""))
         assertTrue(json.contains(""""notes": "box, 40 cm","""))
-        assertTrue(json.contains(""""depth_mode": "automatic","""))
+        assertTrue(json.contains(""""scan_type": "start_of_rise","""))
+        assertTrue(json.contains(""""dough_weight_g": 1080.0,"""))
+        assertTrue(json.contains(""""dough_temp_c": null,"""))
+        assertTrue(json.contains(""""depth_mode": "raw_depth_only","""))
         assertTrue(json.contains(""""texture_width": 1920,"""))
         assertTrue(json.contains(""""depth_sensor": false, """))
-        assertTrue(json.contains(""""smooth_depth": true,"""))
+        assertTrue(json.contains(""""smooth_depth": false,"""))
         assertTrue(json.contains(""""frame_count": null,"""))
         assertTrue(json.endsWith(""""dropped_frames": null""" + "\n}\n"))
     }
 
     @Test
     fun pressureIsWrittenWhenPresent() {
-        assertTrue(RecordingFormat.csvRow(0, frame(pressure = 1013.25f)).endsWith(",0,1013.25\n"))
+        assertTrue(RecordingFormat.csvRow(0, frame(pressure = 1013.25f)).endsWith(",0,1013.25,,,\n"))
     }
 
     @Test
-    fun cameraLabelIsReadable() {
-        assertEquals(
-            "640×480 · tex 1920×1080 · 30 fps",
-            CameraInfo(640, 480, 1920, 1080, 30, 30, depthSensor = false).label,
-        )
+    fun doughPointIsWrittenWhenMarked() {
+        val row = RecordingFormat.csvRow(0, frame(dough = floatArrayOf(0.1f, -0.2f, 0.3f)))
+        assertTrue(row.endsWith(",0,,0.1,-0.2,0.3\n"))
+        assertEquals(RecordingFormat.FRAME_COLUMNS.size, row.trimEnd('\n').split(',').size)
     }
 
     @Test

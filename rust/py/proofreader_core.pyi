@@ -38,3 +38,66 @@ def scale_intrinsics(
     to_size: tuple[int, int],
 ) -> tuple[float, float, float, float]:
     """Rescale (fx, fy, cx, cy) from one image size (width, height) to another (uniform scale, centre crop)."""
+
+def dough_mask(rgb: Buffer, width: int, seed: tuple[float, float]) -> tuple[int, int, bytes] | None:
+    """Find the dough in a packed uint8 RGB photo from a point on it (fractions of width, height).
+
+    Returns (width, height, one byte per mask pixel) of a mask at most 160 pixels on its
+    longer side, or None if the seed is outside the photo or the dough can't be told from its
+    background.
+    """
+
+type _Intrinsics = tuple[float, float, float, float]
+type _Size = tuple[int, int]
+type _Pose = tuple[float, float, float, float, float, float, float]
+
+def look_at_point(poses: list[_Pose]) -> tuple[float, float, float]:
+    """World point closest to the optical axes of all poses. Raises ValueError."""
+
+def is_tracking_jump(distance_m: float, dt_s: float) -> bool:
+    """Whether the camera moved too far in dt_s seconds to be a slow sweep."""
+
+@final
+class DoughVolume:
+    @property
+    def volume_m3(self) -> float: ...
+    @property
+    def half_volumes_m3(self) -> tuple[float, float]:
+        """From only the first and only the second half of the sweep (0 if not enough).
+
+        Both use the same counter plane and photos, so agreement doesn't prove the volume right.
+        """
+    @property
+    def footprint_m2(self) -> float: ...
+    @property
+    def height_m(self) -> float: ...
+    @property
+    def filled(self) -> float:
+        """Share of the footprint without depth, filled in from its surroundings (0 to 1)."""
+    @property
+    def points(self) -> bytes:
+        """Dough surface, packed little-endian float32: world x, height above counter, world z."""
+
+@final
+class DoughScan:
+    """One sweep: add depth images and photos in order, then measure."""
+
+    def __new__(cls, spot: tuple[float, float, float]) -> DoughScan: ...
+    def add_depth(
+        self,
+        depth_mm: Buffer,
+        confidence: Buffer,
+        width: int,
+        intrinsics: _Intrinsics,
+        size: _Size,
+        pose: _Pose,
+    ) -> None:
+        """Add a depth image. Intrinsics and size are the camera texture's."""
+
+    def add_photo(
+        self, rgb: Buffer, width: int, intrinsics: _Intrinsics, size: _Size, pose: _Pose
+    ) -> bool:
+        """Add a uint8 RGB photo. Returns whether the dough was found in it."""
+
+    def measure(self) -> DoughVolume:
+        """Raises ValueError if the counter or the dough can't be found."""

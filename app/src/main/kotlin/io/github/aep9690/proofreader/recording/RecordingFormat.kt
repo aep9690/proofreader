@@ -10,12 +10,11 @@ import java.util.Locale
  * Pure functions only, so they run in JVM unit tests.
  */
 object RecordingFormat {
-    const val FORMAT_VERSION = 3
+    const val FORMAT_VERSION = 4
 
     const val META = "meta.json"
     const val FRAMES = "frames.csv"
     const val DEPTH = "depth.u16"
-    const val SMOOTH_DEPTH = "depth_smooth.u16"
     const val CONFIDENCE = "confidence.u8"
 
     /** One camera snapshot about this often while recording. */
@@ -51,6 +50,9 @@ object RecordingFormat {
             "tex_height",
             "snapshot",
             "pressure_hpa",
+            "dough_x",
+            "dough_y",
+            "dough_z",
         )
 
     val CSV_HEADER: String = FRAME_COLUMNS.joinToString(",", postfix = "\n")
@@ -64,7 +66,7 @@ object RecordingFormat {
             append(index).append(',')
             append(frame.frameTimestampNs).append(',')
             append(frame.depthTimestampNs).append(',')
-            append(if (frame.smoothDepth != null) frame.smoothTimestampNs else 0L)
+            append(0) // smooth_timestamp_ns: smoothed depth is no longer recorded
             for (v in frame.translation) append(',').append(v)
             for (v in frame.rotation) append(',').append(v)
             appendIntrinsics(frame.image)
@@ -73,6 +75,7 @@ object RecordingFormat {
             // Empty (not "NaN") when there is no reading: unambiguous in any CSV reader.
             append(',')
             if (!frame.pressureHpa.isNaN()) append(frame.pressureHpa)
+            if (frame.dough == null) append(",,,") else for (v in frame.dough) append(',').append(v)
             append('\n')
         }
 
@@ -90,11 +93,14 @@ object RecordingFormat {
             field("app_version", jsonString(meta.appVersion))
             field("device", jsonString(meta.device))
             field("started_at", jsonString(meta.startedAt))
-            field("notes", jsonString(meta.notes))
+            field("scan_type", jsonString(meta.details.type.id))
+            field("notes", jsonString(meta.details.notes))
+            field("dough_weight_g", meta.details.doughWeightG?.toString() ?: "null")
+            field("dough_temp_c", meta.details.doughTempC?.toString() ?: "null")
             field("depth_mode", jsonString(meta.settings.depthMode))
             field("focus_mode", jsonString(meta.settings.focusMode))
             field("camera", meta.settings.camera?.let(::cameraJson) ?: "null")
-            field("smooth_depth", meta.settings.smoothDepth.toString())
+            field("smooth_depth", "false")
             field("snapshot_interval_ms", SNAPSHOT_INTERVAL_MS.toString())
             field("barometer", meta.barometer?.let(::jsonString) ?: "null")
             field("depth_width", meta.depthWidth.toString())
@@ -232,12 +238,11 @@ class FrameRecord(
     val depth: ByteArray,
     /** Confidence image, uint8, tightly packed. */
     val confidence: ByteArray,
-    /** ARCore's smoothed depth (same layout as [depth]); null if not available for this frame. */
-    val smoothDepth: ByteArray? = null,
-    val smoothTimestampNs: Long = 0,
     val snapshot: Snapshot? = null,
     /** Latest barometer reading, hPa; NaN if none. */
     val pressureHpa: Float = Float.NaN,
+    /** The point on the dough the user tapped: world x, y, z in metres; null if none. */
+    val dough: FloatArray? = null,
 )
 
 /** The camera configuration ARCore is running (from `CameraConfig`). */
@@ -253,15 +258,7 @@ data class CameraInfo(
     val stereo: Boolean = false,
     /** Camera2 id of the physical camera. */
     val cameraId: String = "",
-) {
-    val label: String
-        get() {
-            val fps = if (fpsMin == fpsMax) "$fpsMax" else "$fpsMin–$fpsMax"
-            val tof = if (depthSensor) " · depth sensor" else ""
-            val dual = if (stereo) " · stereo" else ""
-            return "$imageWidth×$imageHeight · tex $textureWidth×$textureHeight · $fps fps$tof$dual"
-        }
-}
+)
 
 /** Capture settings in effect for a recording, as stored in meta.json. */
 data class SettingsMeta(
@@ -270,8 +267,6 @@ data class SettingsMeta(
     /** "auto" or "fixed". */
     val focusMode: String,
     val camera: CameraInfo?,
-    /** Whether depth_smooth.u16 is written. */
-    val smoothDepth: Boolean,
 )
 
 /** Contents of meta.json. */
@@ -279,7 +274,7 @@ data class RecordingMeta(
     val appVersion: String,
     val device: String,
     val startedAt: String,
-    val notes: String,
+    val details: ScanDetails,
     val settings: SettingsMeta,
     /** Barometer name, or null if the phone has none. */
     val barometer: String?,

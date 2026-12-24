@@ -11,8 +11,11 @@ import com.google.ar.core.Frame
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.CameraNotAvailableException
+import com.google.ar.core.exceptions.NotTrackingException
 import com.google.ar.core.exceptions.NotYetAvailableException
 import com.google.ar.core.exceptions.ResourceExhaustedException
+import io.github.aep9690.proofreader.core.MeasureException
+import io.github.aep9690.proofreader.core.centerDistanceMm
 import io.github.aep9690.proofreader.recording.FrameRecord
 import io.github.aep9690.proofreader.recording.Intrinsics
 import io.github.aep9690.proofreader.recording.RecordingFormat
@@ -31,8 +34,18 @@ data class ArStatus(
     val tracking: String = "Starting camera…",
     val depthWidth: Int = 0,
     val depthHeight: Int = 0,
+    /** Median distance to what the camera points at, millimetres; null without depth there. */
+    val distanceMm: Int? = null,
     val framesWritten: Int = 0,
     val framesDropped: Int = 0,
+    /** The user has marked the dough and ARCore still knows where it is. */
+    val doughMarked: Boolean = false,
+    /** The last tap was somewhere without depth. */
+    val tapMissed: Boolean = false,
+    /** The camera position jumped during this recording, which spoils it. */
+    val jumped: Boolean = false,
+    /** Time since the current recording started; 0 when not recording. */
+    val recordingSeconds: Int = 0,
     val error: String? = null,
 ) {
     val hasDepth: Boolean get() = depthWidth > 0
@@ -55,11 +68,18 @@ class DepthRenderer(
 
     @Volatile var showDepth: Boolean = true
 
-    /** Set after the session's camera configuration changed: rebinds the texture and geometry. */
-    @Volatile var rebind: Boolean = false
-
     private val statusFlow = MutableStateFlow(ArStatus())
     val status: StateFlow<ArStatus> = statusFlow
+
+    /** The tapped spot on the dough. */
+    val dough = DoughMarker()
+    private val doughViewFlow = MutableStateFlow<ViewPoint?>(null)
+
+    /** Where the tapped spot is on the camera view, updated every frame; null if behind the camera. */
+    val doughOnView: StateFlow<ViewPoint?> = doughViewFlow
+
+    private val jumpWatch = JumpWatch()
+    private var jumped = false
 
     private var cameraTexture = 0
     private var depthTexture = 0
@@ -71,6 +91,8 @@ class DepthRenderer(
     private var lastDepthTimestamp = -1L
     private var lastStatusNs = 0L
     private var lastSnapshotNs = 0L
+    private var timedWriter: RecordingWriter? = null
+    private var recordingStartNs = 0L
     private var depthUpload: ByteBuffer = ByteBuffer.allocateDirect(0)
     private var confUpload: ByteBuffer = ByteBuffer.allocateDirect(0)
 
@@ -109,9 +131,8 @@ class DepthRenderer(
     override fun onDrawFrame(gl: GL10?) {
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
         val session = session ?: return
-        val rebound = textureBoundToSession !== session || rebind
+        val rebound = textureBoundToSession !== session
         if (rebound) {
-            rebind = false
             session.setCameraTextureName(cameraTexture)
             session.setDisplayGeometry(displayRotation(), viewportWidth, viewportHeight)
             textureBoundToSession = session
@@ -126,9 +147,13 @@ class DepthRenderer(
         if (rebound || frame.hasDisplayGeometryChanged() || frame.timestamp == 0L) {
             updateTexCoords(frame)
         }
-        val depth = trace("Proofreader.depth") { acquireDepth(frame) }
+        noteWriter()
+        if (jumpWatch.jumped(frame) && timedWriter != null) jumped = true
+        val depth = trace("Proofreader.depth") { acquireDepth(session, frame) }
+        if (depth == null) dough.update(session, frame, null, 0)
         draw(depth != null)
         publishStatus(frame, depth)
+        doughViewFlow.value = dough.onView(frame.camera)
     }
 
     private class Depth(
@@ -140,26 +165,13 @@ class DepthRenderer(
     )
 
     /** Copies the latest raw depth and confidence images, uploads them, records if new. */
-    private fun acquireDepth(frame: Frame): Depth? {
-        val depth =
-            try {
-                frame.acquireRawDepthImage16Bits().use { d ->
-                    frame.acquireRawDepthConfidenceImage().use { c ->
-                        val dp = d.planes[0]
-                        val cp = c.planes[0]
-                        Depth(
-                            d.width,
-                            d.height,
-                            d.timestamp,
-                            RecordingFormat.packPlane(dp.buffer, dp.rowStride, d.width, d.height, DEPTH_BYTES),
-                            RecordingFormat.packPlane(cp.buffer, cp.rowStride, c.width, c.height, CONFIDENCE_BYTES),
-                        )
-                    }
-                }
-            } catch (_: NotYetAvailableException) {
-                return null
-            }
+    private fun acquireDepth(
+        session: Session,
+        frame: Frame,
+    ): Depth? {
+        val depth = copyDepth(frame) ?: return null
         upload(depth)
+        dough.update(session, frame, depth.depth, depth.width)
         if (depth.timestampNs != lastDepthTimestamp) {
             lastDepthTimestamp = depth.timestampNs
             record(frame, depth)
@@ -175,14 +187,6 @@ class DepthRenderer(
         val camera = frame.camera
         if (camera.trackingState != TrackingState.TRACKING) return
         val pose = camera.pose
-        val smooth =
-            if (writer.wantsSmoothDepth) {
-                trace(
-                    "Proofreader.smoothDepth",
-                ) { smoothDepth(frame, depth) }
-            } else {
-                null
-            }
         writer.offer(
             FrameRecord(
                 frameTimestampNs = frame.timestamp,
@@ -193,28 +197,12 @@ class DepthRenderer(
                 texture = intrinsics(camera.textureIntrinsics),
                 depth = depth.depth,
                 confidence = depth.confidence,
-                smoothDepth = smooth?.second,
-                smoothTimestampNs = smooth?.first ?: 0L,
                 snapshot = trace("Proofreader.snapshot") { snapshotIfDue(frame) },
                 pressureHpa = pressureHpa(),
+                dough = dough.world(),
             ),
         )
     }
-
-    /** ARCore's smoothed depth for this frame, if it matches the raw depth's size. */
-    private fun smoothDepth(
-        frame: Frame,
-        raw: Depth,
-    ): Pair<Long, ByteArray>? =
-        try {
-            frame.acquireDepthImage16Bits().use { d ->
-                if (d.width != raw.width || d.height != raw.height) return null
-                val p = d.planes[0]
-                d.timestamp to RecordingFormat.packPlane(p.buffer, p.rowStride, d.width, d.height, DEPTH_BYTES)
-            }
-        } catch (_: NotYetAvailableException) {
-            null
-        }
 
     /**
      * A copy of the CPU camera image, at most once per [RecordingFormat.SNAPSHOT_INTERVAL_MS].
@@ -302,6 +290,15 @@ class DepthRenderer(
         quadTexCoords.rewind()
     }
 
+    /** Restarts the timer and the jump warning when a recording starts. */
+    private fun noteWriter() {
+        val w = writer
+        if (w === timedWriter) return
+        timedWriter = w
+        recordingStartNs = System.nanoTime()
+        if (w != null) jumped = false
+    }
+
     private fun publishStatus(
         frame: Frame,
         depth: Depth?,
@@ -322,8 +319,13 @@ class DepthRenderer(
                 tracking = tracking,
                 depthWidth = depth?.width ?: statusFlow.value.depthWidth,
                 depthHeight = depth?.height ?: statusFlow.value.depthHeight,
+                distanceMm = depth?.let { distance(it) },
+                doughMarked = dough.world() != null,
+                tapMissed = dough.justMissed,
+                jumped = jumped,
                 framesWritten = w?.framesWritten ?: 0,
                 framesDropped = w?.framesDropped ?: 0,
+                recordingSeconds = if (w == null) 0 else ((now - recordingStartNs) / NS_PER_S).toInt(),
                 error = w?.error?.let { "Recording failed: ${it.message}" },
             )
     }
@@ -331,10 +333,43 @@ class DepthRenderer(
     private companion object {
         const val STATUS_INTERVAL_NS = 200_000_000L
         const val NS_PER_MS = 1_000_000L
+        const val NS_PER_S = 1_000_000_000L
         const val TEXTURE_COUNT = 3 // camera, depth, confidence
         const val DEPTH_BYTES = 2 // uint16 millimetres
         const val CONFIDENCE_BYTES = 1
         const val QUAD_VERTICES = 4 // full-screen quad as a triangle strip
+
+        /** Null too when the Rust core did not load: the screen reports that, recording still works. */
+        fun distance(depth: Depth): Int? =
+            try {
+                centerDistanceMm(depth.depth, depth.width.toUInt())?.toInt()
+            } catch (_: MeasureException) {
+                null
+            } catch (_: LinkageError) {
+                null
+            }
+
+        /** The latest raw depth and confidence images, or null if ARCore has none. */
+        fun copyDepth(frame: Frame): Depth? =
+            try {
+                frame.acquireRawDepthImage16Bits().use { d ->
+                    frame.acquireRawDepthConfidenceImage().use { c ->
+                        val dp = d.planes[0]
+                        val cp = c.planes[0]
+                        Depth(
+                            d.width,
+                            d.height,
+                            d.timestamp,
+                            RecordingFormat.packPlane(dp.buffer, dp.rowStride, d.width, d.height, DEPTH_BYTES),
+                            RecordingFormat.packPlane(cp.buffer, cp.rowStride, c.width, c.height, CONFIDENCE_BYTES),
+                        )
+                    }
+                }
+            } catch (_: NotYetAvailableException) {
+                null
+            } catch (_: NotTrackingException) {
+                null // documented for lost tracking
+            }
 
         fun configureTexture(
             target: Int,
