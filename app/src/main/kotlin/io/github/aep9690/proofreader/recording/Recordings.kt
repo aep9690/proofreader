@@ -3,6 +3,7 @@ package io.github.aep9690.proofreader.recording
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.net.Uri
+import android.os.Bundle
 import android.provider.MediaStore
 
 /** A saved recording folder under `Download/Proofreader/`. */
@@ -48,6 +49,34 @@ class Recordings(
                 }
             }
         return byFolder.map { (name, v) -> RecordingSummary(name, v.first, v.second) }
+    }
+
+    /**
+     * Publishes files left pending by a recording the app never finished (it crashed or was
+     * killed). Android would otherwise delete them after about a week. Call before the first
+     * recording of a process: a running recording's files are pending too.
+     */
+    fun recoverUnfinished() {
+        val query =
+            Bundle().apply {
+                putString(
+                    ContentResolver.QUERY_ARG_SQL_SELECTION,
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND ${MediaStore.MediaColumns.IS_PENDING} = 1",
+                )
+                putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf("${RecordingWriter.ROOT}/%"))
+                putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+            }
+        val pending =
+            resolver
+                .query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.MediaColumns._ID), query, null)
+                ?.use { c ->
+                    buildList {
+                        while (c.moveToNext()) {
+                            add(ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0)))
+                        }
+                    }
+                }
+        pending.orEmpty().forEach { RecordingWriter.publish(resolver, it) }
     }
 
     fun delete(recording: RecordingSummary) {

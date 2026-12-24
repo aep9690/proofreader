@@ -63,7 +63,10 @@ import io.github.aep9690.proofreader.sensors.Barometer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -150,6 +153,9 @@ private class Capture(
         private set
     var showDepth by mutableStateOf(true)
         private set
+
+    /** Counts starts, so files created late are matched to the recording they belong to. */
+    private var generation = 0
     var saved by mutableStateOf(emptyList<RecordingSummary>())
         private set
 
@@ -180,7 +186,16 @@ private class Capture(
     }
 
     fun refresh() {
-        uiScope.launch { saved = withContext(Dispatchers.IO) { recordings.list() } }
+        uiScope.launch {
+            saved =
+                withContext(Dispatchers.IO) {
+                    recoverOnce.withLock {
+                        if (!recovered) recordings.recoverUnfinished()
+                        recovered = true
+                    }
+                    recordings.list()
+                }
+        }
     }
 
     fun toggleDepth() {
@@ -191,6 +206,7 @@ private class Capture(
     fun start(status: ArStatus) {
         if (recording) return
         recording = true
+        val mine = ++generation
         val meta =
             RecordingMeta(
                 appVersion = BuildConfig.VERSION_NAME,
@@ -204,11 +220,23 @@ private class Capture(
             )
         val name = "rec-" + LocalDateTime.now().format(NAME_FORMAT)
         appScope.launch {
-            // Creating MediaStore entries is disk I/O: keep it off the main thread.
             val writer =
-                withContext(Dispatchers.IO) { RecordingWriter.start(activity.contentResolver, name, meta, appScope) }
+                try {
+                    // Creating MediaStore entries is disk I/O: keep it off the main thread.
+                    withContext(Dispatchers.IO) {
+                        // Recovery must not see this recording's files, which are pending too.
+                        recoverOnce.withLock { recovered = true }
+                        RecordingWriter.start(activity.contentResolver, name, meta, appScope)
+                    }
+                } catch (e: IOException) {
+                    startFailed(mine, e)
+                    return@launch
+                } catch (e: IllegalStateException) {
+                    startFailed(mine, e)
+                    return@launch
+                }
             withContext(Dispatchers.Main) {
-                if (recording) {
+                if (recording && mine == generation) {
                     renderer.writer = writer
                 } else {
                     // Stopped while the files were being created: close them straight away.
@@ -217,6 +245,14 @@ private class Capture(
                 }
             }
         }
+    }
+
+    private suspend fun startFailed(
+        mine: Int,
+        e: Exception,
+    ) = withContext(Dispatchers.Main) {
+        if (mine == generation) recording = false
+        problem = "Could not start recording: ${e.message}"
     }
 
     fun stop() {
@@ -240,10 +276,17 @@ private class Capture(
         finalNotes: String,
     ) {
         writer.finish(finalNotes)
-        withContext(Dispatchers.Main) { refresh() }
+        withContext(Dispatchers.Main) {
+            writer.error?.let { problem = "Recording may be incomplete: ${it.message}" }
+            refresh()
+        }
     }
 
     companion object {
+        /** Guards [recovered]: unfinished recordings are recovered once per process. */
+        val recoverOnce = Mutex()
+        var recovered = false
+
         val NAME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT)
     }
 }

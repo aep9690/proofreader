@@ -27,6 +27,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * that a background coroutine drains to disk. If the disk falls behind, frames are dropped
  * and counted rather than stalling the camera. Camera snapshots are JPEG-compressed on the
  * writer's thread too.
+ *
+ * Files are flushed about once a second, so if the app is killed the recording is readable up to
+ * then; [Recordings.recoverUnfinished] publishes it at the next start.
  */
 class RecordingWriter private constructor(
     private val resolver: ContentResolver,
@@ -55,6 +58,8 @@ class RecordingWriter private constructor(
             try {
                 writeMeta(meta)
                 csvOut.write(RecordingFormat.CSV_HEADER.toByteArray())
+                flushAll()
+                var lastFlush = System.nanoTime()
                 for (frame in queue) {
                     val index = written.get()
                     depthOut.write(frame.depth)
@@ -62,12 +67,31 @@ class RecordingWriter private constructor(
                     frame.snapshot?.let { writeSnapshot(index, it) }
                     csvOut.write(RecordingFormat.csvRow(index, frame).toByteArray())
                     written.incrementAndGet()
+                    if (System.nanoTime() - lastFlush >= FLUSH_INTERVAL_NS) {
+                        flushAll()
+                        lastFlush = System.nanoTime()
+                    }
                 }
             } catch (e: IOException) {
-                error = e
-                queue.cancel()
+                fail(e)
+            } catch (e: IllegalStateException) {
+                fail(e) // MediaStore refuses an operation, e.g. its volume is gone
+            } catch (e: IllegalArgumentException) {
+                fail(e) // MediaStore or the JPEG encoder rejects its input
             }
         }
+
+    private fun fail(e: Throwable) {
+        error = e
+        queue.cancel()
+    }
+
+    /** Images before the CSV: a CSV row on disk then always has its images. */
+    private fun flushAll() {
+        depthOut.flush()
+        confOut.flush()
+        csvOut.flush()
+    }
 
     /** Queues a frame for writing. Never blocks; returns false if the frame was dropped. */
     fun offer(frame: FrameRecord): Boolean {
@@ -81,17 +105,20 @@ class RecordingWriter private constructor(
     /**
      * Stops accepting frames, writes everything queued, and makes the files visible.
      * [notes] replaces the notes given at the start (they may have been edited since).
+     * Check [error] afterwards: the files are kept and made visible even if writing failed.
      */
     suspend fun finish(notes: String = meta.notes) {
         queue.close()
         drainJob.join()
         withContext(Dispatchers.IO) {
             listOf(depthOut, confOut, csvOut).forEach { closeQuietly(it) }
-            if (error == null) {
+            try {
                 writeMeta(meta.copy(notes = notes, frameCount = written.get(), droppedFrames = dropped.get()))
+            } catch (e: IOException) {
+                if (error == null) error = e
+            } finally {
+                uris.forEach { publish(resolver, it) }
             }
-            val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-            uris.forEach { resolver.update(it, done, null, null) }
         }
     }
 
@@ -155,6 +182,16 @@ class RecordingWriter private constructor(
         private const val STREAM_BUFFER_BYTES = 1 shl 20
         private const val JPEG_QUALITY = 85
         private const val DEPTH_BYTES = 2
+        private const val FLUSH_INTERVAL_NS = 1_000_000_000L
+
+        /** Makes a finished file visible to other apps (and exempt from pending-file cleanup). */
+        internal fun publish(
+            resolver: ContentResolver,
+            uri: Uri,
+        ) {
+            val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            resolver.update(uri, done, null, null)
+        }
 
         /** Creates the files and starts the background writer. Call off the main thread. */
         fun start(

@@ -116,7 +116,8 @@ def load_recording(path: str | Path) -> Recording:
     """Load a recording folder.
 
     Tolerates a recording cut short (app killed mid-write): only frames present in
-    all three files are kept.
+    all three files are kept, and a half-written last CSV line is ignored. Raises
+    ``ValueError`` if no frame was saved at all.
     """
     root = Path(path).expanduser()
     meta = json.loads((root / "meta.json").read_text(encoding="utf-8"))
@@ -126,9 +127,12 @@ def load_recording(path: str | Path) -> Recording:
         raise ValueError(msg)
     width, height = int(meta["depth_width"]), int(meta["depth_height"])
 
-    frames = np.genfromtxt(
-        root / "frames.csv", delimiter=",", names=True, dtype=None, encoding="utf-8", ndmin=1
-    )
+    lines = (root / "frames.csv").read_text(encoding="utf-8").splitlines(keepends=True)
+    lines = [line for line in lines if line.endswith("\n")]
+    if len(lines) < 2:  # header plus one frame
+        msg = f"no complete frame in {root / 'frames.csv'}"
+        raise ValueError(msg)
+    frames = np.genfromtxt(lines, delimiter=",", names=True, dtype=None, encoding="utf-8", ndmin=1)
     if frames.dtype.names is None or tuple(frames.dtype.names) != _COLUMNS[version]:
         msg = f"unexpected frames.csv columns: {frames.dtype.names}"
         raise ValueError(msg)
