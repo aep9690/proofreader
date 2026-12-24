@@ -54,6 +54,12 @@ pub enum MeasureError {
         /// The rejected volume.
         volume: f64,
     },
+    /// The rise can't be estimated from this input.
+    #[error("{reason}")]
+    InvalidRiseInput {
+        /// What is wrong with it.
+        reason: String,
+    },
 }
 
 impl From<proofreader_core::CoreError> for MeasureError {
@@ -75,6 +81,11 @@ impl From<proofreader_core::CoreError> for MeasureError {
             E::InvalidPose => Self::InvalidPose,
             E::NoCounter => Self::NoCounter,
             E::NoDough => Self::NoDough,
+            E::NoScans | E::InvalidTime(_) | E::InvalidTemperature(_) | E::InvalidTarget(_) => {
+                Self::InvalidRiseInput {
+                    reason: e.to_string(),
+                }
+            }
         }
     }
 }

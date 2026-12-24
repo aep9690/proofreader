@@ -57,7 +57,7 @@ See `flow/screen-flow.md` for the full diagram. Numbered screens in `screens/png
 
 - Rise curve: start with a **Gompertz** growth curve (the mockups drew a logistic).
 - Temperature: time-warp the curve with a **Q10 ≈ 2** factor (unverified for dough; treat as a parameter to learn). Dough temperature follows kitchen temperature through a first-order lag (an approximation).
-- Fit: maximum a posteriori least squares. Priors come only from **past bakes of the same recipe** (same ingredients and amounts). The covariance gives the uncertainty band and the target-time range.
+- Fit: weigh a grid of curves by how well each fits the scans and how plausible it was beforehand (more reliable than least squares with only a few scans). The spread of the likely curves gives the uncertainty band and the target-time range. The first guess comes from **past bakes of the same recipe** (same ingredients and amounts); until there are any, from a vague general one.
 - Show both **peak** and **target** rise.
 - "Suggest the best time" for the next scan: the time whose measurement would most reduce uncertainty in the time to target.
 - Alert when the estimate reaches the target rise.

@@ -14,8 +14,10 @@ mod error;
 mod geometry;
 mod grid;
 mod outline;
+mod rise;
 mod scan;
 mod volume;
+mod warmth;
 
 pub use error::CoreError;
 pub use geometry::{
@@ -23,8 +25,10 @@ pub use geometry::{
     look_at_point, pixel_to_world,
 };
 pub use outline::{DoughMask, dough_mask};
+pub use rise::{Likely, RiseEstimate, RiseScan, estimate_rise};
 pub use scan::{DoughScan, DoughVolume};
 pub use volume::{VolumeEstimate, percent_rise, volume_between};
+pub use warmth::{Reading, Temperatures};
 
 /// Version of this crate, so the app and the analysis tools can report which
 /// algorithm build produced a result.
