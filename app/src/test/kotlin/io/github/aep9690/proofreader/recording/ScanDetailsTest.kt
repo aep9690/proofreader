@@ -8,8 +8,8 @@ class ScanDetailsTest {
     @Test
     fun weightAcceptsPlainNumbers() {
         assertEquals(1080.0, checkNotNull(ScanInput.weightG(" 1080 ")), 0.0)
-        assertEquals(12.5, checkNotNull(ScanInput.weightG("12,5")), 0.0)
-        for (bad in listOf("", "abc", "0", "-5", "50000", "NaN")) assertNull(bad, ScanInput.weightG(bad))
+        assertEquals(812.5, checkNotNull(ScanInput.weightG("812,5")), 0.0)
+        for (bad in listOf("", "abc", "0", "1,080", "-5", "50000", "NaN")) assertNull(bad, ScanInput.weightG(bad))
     }
 
     @Test

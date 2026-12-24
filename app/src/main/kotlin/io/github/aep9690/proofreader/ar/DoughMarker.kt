@@ -24,32 +24,63 @@ data class ViewPoint(
 
 /**
  * The spot on the dough the user tapped. It is an ARCore anchor, so when ARCore corrects its
- * world frame the spot moves along. Everything except [tap] runs on the GL thread.
+ * world frame the spot moves along. Everything except [tap] and [clear] runs on the GL thread.
  */
 class DoughMarker {
-    private val request = AtomicReference<FloatArray?>(null)
+    private class Tap(
+        val view: FloatArray,
+        val timeNs: Long,
+    )
+
+    private val request = AtomicReference<Tap?>(null)
+
+    @Volatile private var clearRequested = false
 
     private var owner: Session? = null
     private var anchor: Anchor? = null
+    private var missedNs: Long? = null
 
-    /** Marks what is at this position (view pixels), once there is depth for it. */
+    /** Marks what is at this position (view pixels). */
     fun tap(
         x: Float,
         y: Float,
-    ) = request.set(floatArrayOf(x, y))
+    ) = request.set(Tap(floatArrayOf(x, y), System.nanoTime()))
 
-    /** Handles a pending tap. Returns false if the tapped spot has no depth. */
+    /** Forgets the spot. */
+    fun clear() {
+        clearRequested = true
+    }
+
+    /**
+     * Handles a pending tap; call for every camera frame, with depth if there is any. A tap
+     * waits only briefly for depth and tracking: later, something else may be at that position.
+     */
     fun update(
         session: Session,
         frame: Frame,
-        depth: ByteArray,
+        depth: ByteArray?,
         depthWidth: Int,
-    ): Boolean {
-        if (owner !== session) replace(session, null)
-        val tracking = frame.camera.trackingState == TrackingState.TRACKING
-        val view = if (tracking) request.getAndSet(null) else null
-        return view == null || place(session, frame, depth, depthWidth, view)
+    ) {
+        if (clearRequested || owner !== session) {
+            clearRequested = false
+            replace(session, null)
+        }
+        val tap = request.get() ?: return
+        val ready = depth != null && frame.camera.trackingState == TrackingState.TRACKING
+        val result =
+            when {
+                ready -> place(session, frame, depth, depthWidth, tap.view)
+                System.nanoTime() - tap.timeNs > MAX_WAIT_NS -> false
+                else -> null
+            }
+        if (result != null) {
+            request.compareAndSet(tap, null)
+            missedNs = if (result) null else System.nanoTime()
+        }
     }
+
+    /** A tap in the last two seconds found no depth. */
+    val justMissed: Boolean get() = missedNs?.let { System.nanoTime() - it < SHOW_MISS_NS } ?: false
 
     private fun place(
         session: Session,
@@ -76,7 +107,7 @@ class DoughMarker {
     /** World position in metres, or null if nothing is marked or ARCore lost it. */
     fun world(): FloatArray? = anchor?.takeIf { it.trackingState == TrackingState.TRACKING }?.pose?.translation
 
-    /** Where the spot is on the camera view now, or null if it isn't in front of the camera. */
+    /** Where the spot is on the camera view now, or null if it is behind the camera. May be outside the view. */
     fun onView(camera: Camera): ViewPoint? {
         val p = world() ?: return null
         val view = FloatArray(MATRIX)
@@ -102,6 +133,8 @@ class DoughMarker {
     }
 
     private companion object {
+        const val MAX_WAIT_NS = 500_000_000L
+        const val SHOW_MISS_NS = 2_000_000_000L
         const val MATRIX = 16
         const val VECTOR = 4
         const val NEAR_M = 0.05f

@@ -1,0 +1,149 @@
+package io.github.aep9690.proofreader.recording
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.OutputStream
+
+class RecordingWriterTest {
+    /** Files in memory. Writing fails once all of them together hold [capacity] bytes. */
+    private class FakeFiles(
+        var capacity: Int = Int.MAX_VALUE,
+        val refuse: String? = null,
+        val unpublishable: String? = null,
+    ) : RecordingFiles {
+        val content = linkedMapOf<String, ByteArrayOutputStream>()
+        val published = mutableListOf<String>()
+
+        override fun create(
+            file: String,
+            mime: String,
+        ): RecordingFile {
+            if (file == refuse) throw IOException("refused $file")
+            content[file] = ByteArrayOutputStream()
+            return FakeFile(file)
+        }
+
+        private inner class FakeFile(
+            val name: String,
+        ) : RecordingFile {
+            override fun open(): OutputStream {
+                val bytes = content.getValue(name)
+                bytes.reset()
+                return object : OutputStream() {
+                    override fun write(b: Int) {
+                        if (content.values.sumOf { it.size() } >= capacity) throw IOException("full")
+                        bytes.write(b)
+                    }
+                }
+            }
+
+            override fun publish() {
+                if (name == unpublishable) throw IOException("cannot publish $name")
+                published += name
+            }
+
+            override fun delete() {
+                content -= name
+            }
+        }
+    }
+
+    private val meta =
+        RecordingMeta(
+            appVersion = "1",
+            device = "phone",
+            startedAt = "2026-12-24T00:00:00Z",
+            details = ScanDetails(ScanType.START, "first"),
+            settings = SettingsMeta("raw_depth_only", "auto", null),
+            barometer = null,
+            depthWidth = 2,
+            depthHeight = 1,
+        )
+
+    private fun frame(value: Byte) =
+        FrameRecord(
+            frameTimestampNs = 1,
+            depthTimestampNs = 1,
+            translation = FloatArray(3),
+            rotation = FloatArray(4),
+            image = Intrinsics(1f, 1f, 1f, 1f, 2, 1),
+            texture = Intrinsics(1f, 1f, 1f, 1f, 2, 1),
+            depth = ByteArray(4) { value },
+            confidence = ByteArray(2) { value },
+            snapshot = null,
+        )
+
+    private fun start(files: RecordingFiles) = RecordingWriter.start(files, meta, CoroutineScope(Dispatchers.IO))
+
+    @Test
+    fun writesEverythingAndPublishes() =
+        runBlocking {
+            val files = FakeFiles()
+            val writer = start(files)
+            for (i in 1..3) assertTrue(writer.offer(frame(i.toByte())))
+            writer.finish(ScanDetails(ScanType.START, "last"))
+            assertNull(writer.error)
+            val depth =
+                files.content
+                    .getValue("depth.u16")
+                    .toByteArray()
+                    .toList()
+            assertEquals(listOf<Byte>(1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3), depth)
+            val json = files.content.getValue("meta.json").toString()
+            assertTrue(json, "last" in json && "\"frame_count\": 3" in json)
+            assertEquals(files.content.keys, files.published.toSet())
+        }
+
+    @Test
+    fun fullStorageKeepsTheFirstMetadataAndPublishes() =
+        runBlocking {
+            val files = FakeFiles()
+            val writer = start(files)
+            assertTrue(writer.offer(frame(1)))
+            // Wait for the first flush, then let storage fill up.
+            while (files.content.getValue("frames.csv").size() == 0) Thread.sleep(1)
+            files.capacity = 0
+            Thread.sleep(FLUSH_MS)
+            writer.offer(frame(2))
+            writer.finish(ScanDetails(ScanType.START, "last"))
+            assertNotNull(writer.error)
+            assertTrue("first" in files.content.getValue("meta.json").toString())
+            assertEquals(files.content.keys, files.published.toSet())
+        }
+
+    @Test
+    fun oneUnpublishableFileDoesNotStopTheOthers() =
+        runBlocking {
+            val files = FakeFiles(unpublishable = "depth.u16")
+            val writer = start(files)
+            writer.finish()
+            assertNotNull(writer.error)
+            assertEquals(files.content.keys - "depth.u16", files.published.toSet())
+        }
+
+    @Test
+    fun failedStartLeavesNoFiles() {
+        val files = FakeFiles(refuse = "meta.json")
+        assertThrows(IOException::class.java) { start(files) }
+        assertTrue(files.content.isEmpty())
+    }
+
+    @Test
+    fun mediaStoreFailuresBecomeIoExceptions() {
+        assertThrows(IOException::class.java) { mediaStore<Unit> { throw IllegalStateException("gone") } }
+    }
+
+    private companion object {
+        /** Longer than the writer's flush interval. */
+        const val FLUSH_MS = 1100L
+    }
+}
