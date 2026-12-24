@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -44,7 +45,7 @@ def longest_steady_run(rec: Recording) -> range:
         if proofreader_core.is_tracking_jump(float(step), float(dt))
     ]
     edges = [0, *jumps, len(rec)]
-    runs = [range(a, b) for a, b in zip(edges, edges[1:], strict=False)]
+    runs = [range(a, b) for a, b in itertools.pairwise(edges)]
     return max(runs, key=len)
 
 
