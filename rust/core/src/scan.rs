@@ -2,15 +2,18 @@
 //! then adds up its height above the counter.
 //!
 //! 1. Fit a near-level plane to the counter (RANSAC) and drop everything close to it or below.
-//! 2. Keep points that fall inside the dough's outline in most photos that show them. A few bad
+//! 2. Raise or lower each depth image to match the others (see `align`), then fit the counter
+//!    again.
+//! 3. Keep points that fall inside the dough's outline in most photos that show them. A few bad
 //!    outlines don't matter.
-//! 3. Keep only the connected cluster of points at the dough.
-//! 4. Take the median height in each 5 mm square and add up the squares.
+//! 4. Keep only the connected cluster of points at the dough.
+//! 5. Take the median height in each 5 mm square and add up the squares.
 //!
 //! The gap under the dough's rounded sides, and the thickness of a bowl's base, count as dough.
 
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
 
+use crate::align::align_heights;
 use crate::geometry::{Projector, depth_to_world_points, solve3};
 use crate::grid::Grid;
 use crate::outline::{DoughMask, dough_mask};
@@ -68,8 +71,9 @@ pub struct DoughVolume {
     /// Volume between the dough's surface and the counter, m³.
     pub volume_m3: f64,
     /// The volume from only the first and only the second half of the sweep; 0 if a half
-    /// doesn't show enough. A large difference means a poor scan, but a small one doesn't prove
-    /// the volume right: both halves use the same counter plane, photos and cluster.
+    /// doesn't show enough. Each half is measured on its own, with its own counter plane; only
+    /// the photos are shared. A large difference means a poor scan, but a small one doesn't
+    /// prove the volume right: both halves can be wrong in the same way.
     pub half_volumes_m3: [f64; 2],
     /// Counter area under the dough, m².
     pub footprint_m2: f64,
@@ -160,33 +164,61 @@ impl DoughScan {
     /// # Errors
     /// [`CoreError::NoCounter`] or [`CoreError::NoDough`] if either can't be found.
     pub fn measure(&self) -> Result<DoughVolume, CoreError> {
-        let counter = Plane::fit(&self.points, self.spot).ok_or(CoreError::NoCounter)?;
         let voters: Vec<(Projector, &DoughMask)> = self
             .photos
             .iter()
             .map(|(camera, mask)| Ok((camera.projector()?, mask)))
             .collect::<Result<_, CoreError>>()?;
-        // (which half of the sweep, x and z in the world, height above the counter)
-        let middle = self
-            .ends
-            .get((self.ends.len() / 2).saturating_sub(1))
-            .copied()
-            .unwrap_or(0);
-        let candidates: Vec<(bool, [f32; 3])> = self
-            .points
+        let mut whole = self.measure_part(0..self.ends.len(), &voters)?;
+        let middle = self.ends.len() / 2;
+        let half = |images| {
+            let part = self.measure_part(images, &voters);
+            part.map_or(0.0, |v| v.volume_m3)
+        };
+        whole.half_volumes_m3 = [half(0..middle), half(middle..self.ends.len())];
+        Ok(whole)
+    }
+
+    /// Measures from some of the depth images; leaves `half_volumes_m3` at 0.
+    fn measure_part(
+        &self,
+        images: Range<usize>,
+        voters: &[(Projector, &DoughMask)],
+    ) -> Result<DoughVolume, CoreError> {
+        let before = |image: usize| {
+            let last = image.checked_sub(1).and_then(|i| self.ends.get(i));
+            last.copied().unwrap_or(0)
+        };
+        let start = before(images.start);
+        let points = self.points.get(start..before(images.end));
+        let points = points.unwrap_or_default();
+        let ends = self.ends.get(images).unwrap_or_default();
+        let ends: Vec<usize> = ends.iter().map(|e| e - start).collect();
+
+        // Line up the images, as heights above the counter, then fit the counter again.
+        let rough = Plane::fit(points, self.spot).ok_or(CoreError::NoCounter)?;
+        let mut lined_up: Vec<[f32; 3]> = points
             .iter()
-            .enumerate()
-            .filter(|(_, p)| counter.height(p) > COUNTER_MARGIN_M && self.distance(p) < REACH_M)
-            .filter(|(_, p)| is_dough(p, &voters))
-            .map(|(i, p)| (i >= middle, [p[0], counter.height(p), p[2]]))
+            .map(|p| [p[0] - self.spot[0], rough.height(p), p[2] - self.spot[2]])
             .collect();
-        let spot = [self.spot[0], counter.height(&self.spot), self.spot[2]];
-        let dough = cluster_at(&candidates, spot);
-        if dough.len() < MIN_DOUGH_POINTS {
+        align_heights(&mut lined_up, &ends);
+        let above = [0.0, rough.height(&self.spot), 0.0];
+        let counter = Plane::fit(&lined_up, above).ok_or(CoreError::NoCounter)?;
+
+        let candidates: Vec<[f32; 3]> = lined_up
+            .iter()
+            .zip(points)
+            .filter(|(p, _)| counter.height(p) > COUNTER_MARGIN_M && p[0].hypot(p[2]) < REACH_M)
+            // The photos go with the points as recorded.
+            .filter(|(_, recorded)| is_dough(recorded, voters))
+            .map(|(p, _)| [p[0] + self.spot[0], counter.height(p), p[2] + self.spot[2]])
+            .collect();
+        let spot = [self.spot[0], counter.height(&above), self.spot[2]];
+        let points = cluster_at(&candidates, spot);
+        if points.len() < MIN_DOUGH_POINTS {
             return Err(CoreError::NoDough);
         }
 
-        let points: Vec<[f32; 3]> = dough.iter().map(|&(_, p)| p).collect();
         let mut heights: Vec<f32> = points.iter().map(|p| p[1]).collect();
         let low = heights.len() / 20;
         if *heights.select_nth_unstable_by(low, f32::total_cmp).1 > MAX_GAP_M {
@@ -195,16 +227,11 @@ impl DoughScan {
         let map = HeightMap::new(&points, spot).ok_or(CoreError::NoDough)?;
         // Heights are perpendicular to the counter but the squares are level, so they cover more
         // counter than their own size if it is tilted.
-        let tilt = f64::from(1.0 / counter.level);
-        let half = |second: bool| {
-            let part = dough.iter().filter(|(s, _)| *s == second);
-            let part: Vec<[f32; 3]> = part.map(|&(_, p)| p).collect();
-            HeightMap::new(&part, spot).map_or(0.0, |m| m.volume() * tilt)
-        };
+        let tilt = f64::from(1.0 / rough.level);
         let top = heights.len() * 98 / 100;
         Ok(DoughVolume {
             volume_m3: map.volume() * tilt,
-            half_volumes_m3: [half(false), half(true)],
+            half_volumes_m3: [0.0; 2],
             footprint_m2: map.area() * tilt,
             height_m: f64::from(*heights.select_nth_unstable_by(top, f32::total_cmp).1),
             filled: map.filled,
@@ -351,7 +378,7 @@ fn cell(x: f32, size: f32, n: usize) -> Option<usize> {
 }
 
 /// The points in the connected group of filled voxels at `spot`.
-fn cluster_at(points: &[(bool, [f32; 3])], spot: [f32; 3]) -> Vec<(bool, [f32; 3])> {
+fn cluster_at(points: &[[f32; 3]], spot: [f32; 3]) -> Vec<[f32; 3]> {
     /// Voxels each way: 60 cm.
     const N: usize = 100;
     /// The dough has voxels within this many of the starting point (7 cm).
@@ -369,7 +396,7 @@ fn cluster_at(points: &[(bool, [f32; 3])], spot: [f32; 3]) -> Vec<(bool, [f32; 3
         })
     };
     let mut count = vec![0_u32; N * N * N];
-    for (_, p) in points {
+    for p in points {
         if let Some(c) = index(p).and_then(|i| count.get_mut(i)) {
             *c += 1;
         }
@@ -399,7 +426,7 @@ fn cluster_at(points: &[(bool, [f32; 3])], spot: [f32; 3]) -> Vec<(bool, [f32; 3
     }
     points
         .iter()
-        .filter(|(_, p)| best.1 != 0 && index(p).and_then(|i| group.get(i)) == Some(&best.1))
+        .filter(|p| best.1 != 0 && index(p).and_then(|i| group.get(i)) == Some(&best.1))
         .copied()
         .collect()
 }
@@ -634,13 +661,13 @@ mod tests {
         let lump = |x: f32| {
             (0..4000_u16).map(move |i| {
                 let at = |n: u16| f32::from(n) * 0.002;
-                (false, [x + at(i % 20), at(i / 20 % 10), at(i / 200)])
+                [x + at(i % 20), at(i / 20 % 10), at(i / 200)]
             })
         };
         let points: Vec<_> = lump(0.0).chain(lump(0.15)).collect();
         let kept = cluster_at(&points, [0.01, 0.01, 0.01]);
         assert_eq!(kept.len(), 4000);
-        assert!(kept.iter().all(|(_, p)| p[0] < 0.1));
+        assert!(kept.iter().all(|p| p[0] < 0.1));
     }
 
     #[test]

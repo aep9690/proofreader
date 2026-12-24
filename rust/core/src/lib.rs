@@ -9,6 +9,7 @@
 //! [`CoreError`], and the clippy lints in the workspace enforce that.
 #![forbid(unsafe_code)]
 
+mod align;
 mod error;
 mod geometry;
 mod grid;
