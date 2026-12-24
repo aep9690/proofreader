@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import proofreader_core
-from PIL import Image
+import simplejpeg
 
 if TYPE_CHECKING:
     from proofreader_core import DoughVolume
@@ -81,8 +81,7 @@ def measure_dough(rec: Recording) -> DoughVolume:
         )
         photo = rec.snapshot_path(i)
         if photo is not None:
-            with Image.open(photo) as image:
-                rgb = np.asarray(image.convert("RGB"))
+            rgb = simplejpeg.decode_jpeg(photo.read_bytes(), "RGB")
             intrinsics, _, pose = _view(rec, i, "", "image")
             size = (rgb.shape[1], rgb.shape[0])
             scan.add_photo(rgb.reshape(-1), rgb.shape[1], intrinsics, size, pose)

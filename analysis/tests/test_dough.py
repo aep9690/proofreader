@@ -2,7 +2,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PIL import Image
+import simplejpeg
 
 from proofreader_analysis.cli import volume_main
 from proofreader_analysis.dough import longest_steady_run, measure_dough
@@ -52,7 +52,8 @@ def write_sweep(root: Path, *, dough: bool = True, tap: str = ",,") -> Path:
     for i in range(16):
         depth, rgb, eye, quat = render(i * 0.39, dough)
         depths.append(depth)
-        Image.fromarray(rgb).save(root / f"snap-{i:06d}.jpg", quality=95)
+        jpeg = simplejpeg.encode_jpeg(np.ascontiguousarray(rgb), quality=95, colorspace="RGB")
+        (root / f"snap-{i:06d}.jpg").write_bytes(jpeg)
         pose = ",".join(str(p) for p in [*eye, *quat])
         time = i * 1_000_000_000
         rows.append(f"{i},{time},{time},0,{pose},{k},{k},1,,{tap}")
