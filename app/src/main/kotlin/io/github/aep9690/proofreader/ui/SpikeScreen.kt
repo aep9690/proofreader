@@ -55,6 +55,7 @@ import io.github.aep9690.proofreader.ProofreaderApp
 import io.github.aep9690.proofreader.ar.ArController
 import io.github.aep9690.proofreader.ar.ArStatus
 import io.github.aep9690.proofreader.ar.DepthRenderer
+import io.github.aep9690.proofreader.recording.MediaStoreFiles
 import io.github.aep9690.proofreader.recording.RecordingMeta
 import io.github.aep9690.proofreader.recording.RecordingSummary
 import io.github.aep9690.proofreader.recording.RecordingWriter
@@ -147,7 +148,13 @@ private class Capture(
     val glView = newGlView(activity, renderer)
     private val recordings = Recordings(activity.contentResolver)
 
-    var problem by mutableStateOf<String?>(null)
+    /** Why the camera can't run; recording is impossible meanwhile. */
+    private var cameraProblem by mutableStateOf<String?>(null)
+
+    /** What went wrong with saving. Stays until the next recording starts. */
+    private var storageProblem by mutableStateOf<String?>(null)
+    val problem: String? get() = cameraProblem ?: storageProblem
+    val cameraWorks: Boolean get() = cameraProblem == null
     val notes = TextFieldState()
     var recording by mutableStateOf(false)
         private set
@@ -162,7 +169,7 @@ private class Capture(
     /** Starts or resumes the camera. Lifecycle ON_RESUME. */
     fun resume() {
         barometer.start()
-        problem =
+        cameraProblem =
             when (val outcome = controller.resume()) {
                 is ArController.Outcome.Ready -> {
                     renderer.session = outcome.session
@@ -187,16 +194,27 @@ private class Capture(
 
     fun refresh() {
         uiScope.launch {
-            saved =
-                withContext(Dispatchers.IO) {
-                    recoverOnce.withLock {
-                        if (!recovered) recordings.recoverUnfinished()
-                        recovered = true
-                    }
-                    recordings.list()
+            storage("Could not recover an unfinished recording") {
+                recoverOnce.withLock {
+                    if (!recovered) recordings.recoverUnfinished()
+                    recovered = true
                 }
+            }
+            storage("Could not list the recordings") { recordings.list() }?.let { saved = it }
         }
     }
+
+    /** Runs [work] off the main thread; if storage fails, shows [what] and returns null. */
+    private suspend fun <T : Any> storage(
+        what: String,
+        work: suspend () -> T,
+    ): T? =
+        try {
+            withContext(Dispatchers.IO) { work() }
+        } catch (e: IOException) {
+            storageProblem = "$what: ${e.message}"
+            null
+        }
 
     fun toggleDepth() {
         showDepth = !showDepth
@@ -206,6 +224,7 @@ private class Capture(
     fun start(status: ArStatus) {
         if (recording) return
         recording = true
+        storageProblem = null
         val mine = ++generation
         val meta =
             RecordingMeta(
@@ -218,7 +237,7 @@ private class Capture(
                 depthWidth = status.depthWidth,
                 depthHeight = status.depthHeight,
             )
-        val name = "rec-" + LocalDateTime.now().format(NAME_FORMAT)
+        val files = MediaStoreFiles(activity.contentResolver, newName())
         appScope.launch {
             val writer =
                 try {
@@ -226,12 +245,9 @@ private class Capture(
                     withContext(Dispatchers.IO) {
                         // Recovery must not see this recording's files, which are pending too.
                         recoverOnce.withLock { recovered = true }
-                        RecordingWriter.start(activity.contentResolver, name, meta, appScope)
+                        RecordingWriter.start(files, meta, appScope)
                     }
                 } catch (e: IOException) {
-                    startFailed(mine, e)
-                    return@launch
-                } catch (e: IllegalStateException) {
                     startFailed(mine, e)
                     return@launch
                 }
@@ -247,12 +263,20 @@ private class Capture(
         }
     }
 
+    /** A folder name from the time, never the same as the one before: two folders would mix. */
+    private fun newName(): String {
+        val time = "rec-" + LocalDateTime.now().format(NAME_FORMAT)
+        val name = if (lastName.startsWith(time)) "$time-$generation" else time
+        lastName = name
+        return name
+    }
+
     private suspend fun startFailed(
         mine: Int,
         e: Exception,
     ) = withContext(Dispatchers.Main) {
         if (mine == generation) recording = false
-        problem = "Could not start recording: ${e.message}"
+        storageProblem = "Could not start recording: ${e.message}"
     }
 
     fun stop() {
@@ -266,7 +290,7 @@ private class Capture(
 
     fun delete(r: RecordingSummary) {
         uiScope.launch {
-            withContext(Dispatchers.IO) { recordings.delete(r) }
+            storage("Could not delete ${r.name}") { recordings.delete(r) }
             refresh()
         }
     }
@@ -277,7 +301,7 @@ private class Capture(
     ) {
         writer.finish(finalNotes)
         withContext(Dispatchers.Main) {
-            writer.error?.let { problem = "Recording may be incomplete: ${it.message}" }
+            writer.error?.let { storageProblem = "Recording may be incomplete: ${it.message}" }
             refresh()
         }
     }
@@ -286,6 +310,7 @@ private class Capture(
         /** Guards [recovered]: unfinished recordings are recovered once per process. */
         val recoverOnce = Mutex()
         var recovered = false
+        private var lastName = ""
 
         val NAME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT)
     }
@@ -332,7 +357,7 @@ private fun Controls(
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         PillButton(
             text = if (capture.recording) "Stop" else "Record",
-            enabled = capture.recording || (status.hasDepth && capture.problem == null),
+            enabled = capture.recording || (status.hasDepth && capture.cameraWorks),
             filled = true,
             onClick = { if (capture.recording) capture.stop() else capture.start(status) },
             modifier = Modifier.weight(1f),
