@@ -152,7 +152,7 @@ adb logcat --pid=$(adb shell pidof io.github.aep9690.proofreader)   # app logs
 ```
 
 **From CI instead:** open the run under the repository's *Actions* tab, download the
-`proofreader-apk` artifact, unzip it, then `adb install -r app-release.apk` (or copy the APK to the
+`proofreader-apk` artifact (kept for 3 days), unzip it, then `adb install -r app-release.apk` (or copy the APK to the
 phone and open it, allowing "install unknown apps" for your file manager).
 
 ### Automatic updates with Obtainium

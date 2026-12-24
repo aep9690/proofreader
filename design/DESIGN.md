@@ -8,7 +8,7 @@ This document records the decisions made during the design phase (December 2026)
 
 - Personal use only. Not for sale or the Play Store. Sideloaded.
 - Target device: Pixel 11 Pro (supports the ARCore Depth API; has **no** ambient thermometer).
-- Built by GitHub Actions (debug/release APK as a build artifact), signed with a consistent key stored as a repo secret so updates install over each other.
+- Built by GitHub Actions (release APK as a short-lived build artifact and, from main, a GitHub Release), signed with a consistent key stored as a repo secret so updates install over each other.
 - Owner's computers: Windows and Ubuntu.
 - Owner wants to learn: explain how things work and how to build them, not just produce code.
 
