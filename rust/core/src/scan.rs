@@ -35,6 +35,8 @@ const MIN_LEVEL: f32 = 0.96;
 const RANSAC_ROUNDS: usize = 300;
 const RANSAC_POINTS: usize = 20_000;
 const REFITS: usize = 50;
+/// The starting point may be a guess, so it can be this far below the counter.
+const LOWEST_SPOT_M: f32 = -0.02;
 
 /// A point is dough if at least this share of the photos showing it agree...
 const VOTE_SHARE: f32 = 0.6;
@@ -251,13 +253,17 @@ impl Plane {
 
     /// The near-level plane with the most points on it, not above `spot`.
     fn fit(points: &[[f32; 3]], spot: [f32; 3]) -> Option<Self> {
+        Self::fit_from(points, spot, 0x9E37_79B9_7F4A_7C15)
+    }
+
+    fn fit_from(points: &[[f32; 3]], spot: [f32; 3], seed: u64) -> Option<Self> {
         let step = points.len().div_ceil(RANSAC_POINTS).max(1);
         let sample: Vec<[f32; 3]> = points.iter().step_by(step).copied().collect();
         let on = |plane: &Self, margin: f32| {
             let count = sample.iter().filter(|p| plane.height(p).abs() < margin);
             count.count()
         };
-        let mut random = Random(0x9E37_79B9_7F4A_7C15);
+        let mut random = Random(seed);
         let mut best: Option<(usize, Self)> = None;
         for _ in 0..RANSAC_ROUNDS {
             let three = [
@@ -269,7 +275,7 @@ impl Plane {
                 continue;
             };
             // The counter is under the dough. A little slack: the starting point may be a guess.
-            if plane.height(&spot) < -0.02 {
+            if plane.height(&spot) < LOWEST_SPOT_M {
                 continue;
             }
             let count = on(&plane, 0.008);
@@ -292,7 +298,8 @@ impl Plane {
                 break;
             }
         }
-        Some(plane)
+        // Refitting may have moved it.
+        (plane.height(&spot) >= LOWEST_SPOT_M).then_some(plane)
     }
 
     fn least_squares(points: impl Iterator<Item = [f32; 3]>) -> Option<Self> {
@@ -669,6 +676,30 @@ mod tests {
         assert_relative_eq!(plane.a, 0.25, epsilon = 1e-3);
         let above = plane.height(&[0.0, 1.0, 0.0]);
         assert_relative_eq!(above, 0.25_f32.atan().cos(), epsilon = 1e-3);
+    }
+
+    #[test]
+    fn plane_does_not_depend_on_the_random_start() {
+        // A noisy counter that curves up gently on one side, so there is no sharp edge.
+        let mut random = Random(7);
+        let steps: Vec<f32> = (0..1000_u16).map(|i| f32::from(i) / 1000.0).collect();
+        let mut next = || random.pick(&steps).unwrap();
+        let points: Vec<[f32; 3]> = (0..20_000)
+            .map(|_| {
+                let (x, z) = (0.6 * next(), 0.6 * next());
+                let noise = 0.012 * (next() + next() - 1.0);
+                [x, 0.25 * (x - 0.2).max(0.0).powi(2) + noise, z]
+            })
+            .collect();
+        let heights: Vec<f32> = (1..=8)
+            .map(|seed| {
+                let plane = Plane::fit_from(&points, [0.1, 0.1, 0.3], seed * 0x9E37_79B9);
+                plane.unwrap().height(&[0.1, 0.1, 0.3])
+            })
+            .collect();
+        let low = heights.iter().copied().fold(f32::INFINITY, f32::min);
+        let high = heights.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(high - low < 1e-4, "{heights:?}");
     }
 
     #[test]
