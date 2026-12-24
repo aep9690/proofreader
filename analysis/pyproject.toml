@@ -6,11 +6,13 @@ requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
     "numpy>=2.5",
+    "pillow>=13.0.0",
     "proofreader-core",
 ]
 
 [project.scripts]
 proofreader-ply = "proofreader_analysis.cli:ply_main"
+proofreader-volume = "proofreader_analysis.cli:volume_main"
 
 [dependency-groups]
 dev = [

@@ -42,6 +42,12 @@ pub enum MeasureError {
     /// Camera pose is invalid.
     #[error("invalid camera pose")]
     InvalidPose,
+    /// No level surface was found around the dough.
+    #[error("could not find the counter around the dough")]
+    NoCounter,
+    /// Too few points were recognised as dough.
+    #[error("could not find the dough in the scan")]
+    NoDough,
     /// A volume was not finite and positive.
     #[error("invalid volume {volume}")]
     InvalidVolume {
@@ -67,6 +73,8 @@ impl From<proofreader_core::CoreError> for MeasureError {
             },
             E::InvalidIntrinsics => Self::InvalidIntrinsics,
             E::InvalidPose => Self::InvalidPose,
+            E::NoCounter => Self::NoCounter,
+            E::NoDough => Self::NoDough,
         }
     }
 }
@@ -144,7 +152,7 @@ fn depth_from_bytes(depth: &[u8], width: u32) -> Result<Vec<u16>, MeasureError> 
     Ok(pixels.iter().map(|&b| u16::from_le_bytes(b)).collect())
 }
 
-/// See [`proofreader_core::TextureCamera`]. Take the intrinsics from ARCore's
+/// See [`proofreader_core::Camera`]. Take the intrinsics from ARCore's
 /// `camera.textureIntrinsics`, not `imageIntrinsics`.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct TextureCamera {
@@ -197,7 +205,7 @@ pub fn pixel_to_world(
     ) else {
         return Err(MeasureError::InvalidPose);
     };
-    let cam = proofreader_core::TextureCamera {
+    let cam = proofreader_core::Camera {
         intrinsics: proofreader_core::Intrinsics {
             fx: camera.fx,
             fy: camera.fy,
