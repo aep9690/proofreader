@@ -13,9 +13,13 @@ use crate::warmth::{Clock, HORIZON_H, Temperatures};
 /// differed by 0 and 17 %, which is about this much per scan.
 const SCAN_ERROR: f64 = 0.08;
 
-/// What to expect of an unknown dough at 25 °C: (typical, spread). Deliberately vague guesses, to be
-/// replaced by past bakes of the same recipe. The first two spreads are factors: 0.5 means mostly
-/// within 1.6 times more or less.
+/// What to expect of an unknown dough at 25 °C: (typical, spread), until there are past bakes of
+/// the same recipe. The first two spreads are factors: 0.5 means mostly within 1.6 times more or
+/// less. Rises here are relative to the volume before any growth.
+///
+/// Checked against published doughs (`docs/RISE_RESEARCH.md`), converted to 25 °C with `Q10`:
+/// final rise 0.8–4.2, rate 0.4–4.4 per hour, delay 0.3–1.5 h. The rate sits below their middle,
+/// as lab doughs hold a lot of yeast. The spreads are wide because the studies disagree.
 const FINAL_RISE: (f64, f64) = (2.5, 0.5);
 const RATE_PER_H: (f64, f64) = (0.8, 0.8);
 const DELAY_H: (f64, f64) = (0.4, 0.5);

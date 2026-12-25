@@ -120,8 +120,9 @@ range (8 in 10). "Never" means that some likely curves level off before the targ
 the last scan and forecasts it from the ones before, to show how far off the forecasts are.
 
 Temperatures come from the recordings and set the speed (`rust/core/src/warmth.rs`): twice as fast
-per 10 °C. Without any, the dough is taken to be at 25 °C. The first guesses in both files are
-not based on data yet.
+per 10 °C. Without any, the dough is taken to be at 25 °C. The first guess of the curve and
+the effect of temperature are checked against published studies (`docs/RISE_RESEARCH.md`); the
+heat-exchange rates are rough estimates.
 
 What a good result looks like: one sharp box (not several offset copies), flat faces, right
 angles, and edge lengths close to the ruler measurements. Smearing or doubling means the pose or

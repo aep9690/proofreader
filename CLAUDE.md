@@ -24,7 +24,7 @@ Personal Android app (Kotlin) that measures bread dough rise with the phone's de
 - `app/`: Kotlin + Jetpack Compose. Nothing heavy in `ProofreaderApp.onCreate` or on the main thread (cold start and responsiveness are requirements).
 - `baselineprofile/`: startup benchmark and baseline-profile generator (needs a phone).
 - `analysis/`: uv project for offline experiments; wraps `proofreader_core` for numpy.
-- `docs/`: BUILDING.md, TOOLING.md, PERFORMANCE.md.
+- `docs/`: BUILDING.md, TOOLING.md, PERFORMANCE.md, SPIKE.md, RISE_RESEARCH.md.
 
 ## Commands
 
