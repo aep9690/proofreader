@@ -76,12 +76,13 @@ class RecordingFormatTest {
                     90,
                 ),
             )
-        assertTrue(json.contains(""""format_version": 5,"""))
+        assertTrue(json.contains(""""format_version": 6,"""))
         assertTrue(json.contains(""""barometer": "Bosch BMP390","""))
         assertTrue(json.contains(""""stereo": false, "camera_id": "0"}"""))
         assertTrue(json.contains(""""device": "Pixel \"11\" Pro","""))
         assertTrue(json.contains(""""notes": "box, 40 cm","""))
         assertTrue(json.contains(""""scan_type": "start_of_rise","""))
+        assertTrue(json.contains(""""experiment": null,"""))
         assertTrue(json.contains(""""dough_weight_g": 1080.0,"""))
         assertTrue(json.contains(""""ambient_temp_c": 21.5,"""))
         assertTrue(json.contains(""""bowl_temp_c": 24.0,"""))
@@ -96,13 +97,15 @@ class RecordingFormatTest {
 
     @Test
     fun readyJsonIsWhatThePythonLoaderExpects() {
-        val mark = ReadyMark("0.1.70", "2026-12-24T21:05:00Z", "poke \"test\"", 1090.0, Temperatures(doughC = 27.0))
+        val measured = Temperatures(doughC = 27.0)
+        val mark = ReadyMark("0.1.70", "2026-12-24T21:05:00Z", "poke \"test\"", 1090.0, measured, "full_rise")
         assertEquals(
             """
             {
-              "format_version": 5,
+              "format_version": 6,
               "app_version": "0.1.70",
               "ready_at": "2026-12-24T21:05:00Z",
+              "experiment": "full_rise",
               "dough_weight_g": 1090.0,
               "ambient_temp_c": null,
               "bowl_temp_c": null,

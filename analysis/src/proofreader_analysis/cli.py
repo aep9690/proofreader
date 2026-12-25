@@ -83,7 +83,11 @@ def rise_main(argv: list[str] | None = None) -> int:
         description="Fit a growth curve to the recordings of one rise and predict when it is done.",
     )
     parser.add_argument(
-        "recordings", type=Path, nargs="+", help="recordings (and ready marks) of the same dough"
+        "recordings",
+        type=Path,
+        nargs="+",
+        help="recordings (and ready marks) of the same dough; "
+        "scan types empty bowl and other are left out",
     )
     parser.add_argument("--target", type=float, default=100, help="target rise, %% (default 100)")
     parser.add_argument(
@@ -107,7 +111,8 @@ def rise_main(argv: list[str] | None = None) -> int:
     recs.sort(key=lambda r: r[0])
     bake: Bake | None = None
     for _, rec in recs:
-        if rec.scan_type == "empty_bowl":
+        if rec.scan_type in {"empty_bowl", "other"}:
+            print(f"{rec.path.name}: skipped: type {rec.scan_type}")
             continue
         try:
             volume = measure_dough(rec).volume_m3

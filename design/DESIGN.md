@@ -17,6 +17,7 @@ This document records the current decisions: the design phase (December 2026), u
 - Stark monochrome: black background, white text, grey `#3a3a3a` dividers, secondary text `#a3a3a3`.
 - One accent: orange **`#ff5a1f`**, for primary actions, live values and highlights.
 - Font: Space Grotesk (400/500/700). The screenshots in `screens/png` fell back to a system sans because fonts could not be fetched while rendering; `screens/source` and `screens/html` reference the real font.
+- Headings are never smaller than the text below them: titles 28, section headings 20, body 16. (The mockups use 13 for section headings; this wins.)
 - Follows the phone's light/dark setting (see `mono-light`).
 - Screen transitions: forward slides in from the right; back slides out to the right.
 - Pop-up (+) menus fan circles out with an underdamped spring: second-order step response, ζ = 0.6, ωn = 18 rad/s, 35 ms stagger between circles.
@@ -115,17 +116,18 @@ The mockups are not redrawn. Where they differ, this document wins:
 - **20** (graph menu): no "Dough is ready".
 - **33, 35** (bake finished, past bakes): no rating.
 
-## To do tab
+## To do screen
 
-A development page in the app that lists the tests for the owner to run. It is not part of the design above.
+Development screens in the app, for the tests the owner runs. They are not part of the design above.
 
-- Each test has the sections **Goal**, **Requirements** and **Instructions**.
+- **Settings > To do** lists the tests, each with how far it is: the running one first, finished ones last. Tapping one opens its own screen, at the step in progress.
+- A test's screen has the sections **Goal**, **Requirements** and **Instructions**, and a **Start** button that goes to the scan page.
 - Steps are ticked one by one. The phone ticks a step itself where it can tell reliably; the user can always override it.
 
 ## Plan
 
 1. **Feasibility spike** (first): a bare Kotlin app that sweeps around a bowl, records raw depth, confidence, pose and intrinsics, estimates fill volume, and exports the raw data. Compare the scanned volume against a known volume (e.g. water by weight in the bowl).
-   The app is also used to run the tests on real dough, from its To do tab.
+   The app is also used to run the tests on real dough, from Settings > To do.
 2. Volume pipeline (container + dough).
 3. Curve fit and alerts.
 4. Styled UI from these mockups.

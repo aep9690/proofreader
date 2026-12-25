@@ -2,6 +2,8 @@ package io.github.aep9690.proofreader
 
 import android.app.Application
 import android.os.StrictMode
+import io.github.aep9690.proofreader.ui.ScanForm
+import io.github.aep9690.proofreader.ui.TodoState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,6 +18,12 @@ class ProofreaderApp : Application() {
      * such as closing a recording's files.
      */
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /**
+     * Outlives the activity, so a recording saved while Android recreates that still counts.
+     * Main thread only.
+     */
+    internal val todo by lazy { TodoState(ScanForm()) }
 
     override fun onCreate() {
         super.onCreate()
