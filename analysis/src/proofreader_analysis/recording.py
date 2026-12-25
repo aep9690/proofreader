@@ -152,11 +152,21 @@ def load_recording(path: str | Path) -> Recording:
     """
     root = Path(path).expanduser()
     meta = _load_meta(root)
+    if not isinstance(meta, dict):
+        msg = "the metadata is not a JSON object"
+        raise ValueError(msg)
     version = meta.get("format_version")
     if version not in _COLUMNS:
-        msg = f"unsupported recording format {version!r} (expected 1 to {FORMAT_VERSION})"
+        msg = (
+            "meta.json has no format version"
+            if version is None
+            else f"unsupported recording format {version!r} (expected 1 to {FORMAT_VERSION})"
+        )
         raise ValueError(msg)
-    width, height = int(meta["depth_width"]), int(meta["depth_height"])
+    width, height = meta.get("depth_width"), meta.get("depth_height")
+    if not (isinstance(width, int) and isinstance(height, int) and min(width, height) > 0):
+        msg = f"meta.json has no usable depth image size: {width!r} x {height!r}"
+        raise ValueError(msg)
 
     lines = (root / "frames.csv").read_text(encoding="utf-8").splitlines(keepends=True)
     lines = [line for line in lines if line.endswith("\n")]
@@ -190,15 +200,15 @@ def load_recording(path: str | Path) -> Recording:
     )
 
 
-def _load_meta(root: Path) -> dict[str, Any]:
+def _load_meta(root: Path) -> Any:  # noqa: ANN401 - whatever the JSON holds
     """Read ``meta.json``, or ``meta-start.json`` if the app never finished the former."""
     try:
-        return dict(json.loads((root / "meta.json").read_text(encoding="utf-8")))
+        return json.loads((root / "meta.json").read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         start = root / "meta-start.json"
         if not start.exists():
             raise
-        return dict(json.loads(start.read_text(encoding="utf-8")))
+        return json.loads(start.read_text(encoding="utf-8"))
 
 
 def _float_column(frames: npt.NDArray[np.void], name: str) -> npt.NDArray[np.void]:

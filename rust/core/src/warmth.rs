@@ -197,6 +197,56 @@ mod tests {
         assert!(rate_at(&t, 0.5) > cold_bowl + 0.02);
     }
 
+    /// The dough's temperature at `time_h`, from how fast the clock runs in that minute.
+    fn dough_c(t: &Temperatures, time_h: f64) -> f64 {
+        let clock = Clock::new(t).unwrap();
+        let minute = clock.effective(time_h + 1.0 / 60.0) - clock.effective(time_h);
+        25.0 + 10.0 * (minute * 60.0).log2()
+    }
+
+    #[test]
+    fn heat_flows_as_worked_out_by_hand() {
+        // With the gaps to the air x (dough) and y (bowl), per hour:
+        //   x' = 0.35 (0 - x) + 0.5 (y - x)
+        //   y' = 3 (0 - y) + 2 (x - y)
+        // which decay at 0.6216 and 5.2284 per hour. Solved for each start:
+        let warm_dough = Temperatures {
+            ambient: vec![at(0.0, 20.0)],
+            bowl: vec![at(0.0, 20.0)],
+            dough: vec![at(0.0, 30.0)],
+        };
+        // x = 9.504 exp(-0.6216 t) + 0.496 exp(-5.2284 t)
+        for (time_h, celsius) in [(0.25, 28.27), (1.0, 25.11), (2.0, 22.74)] {
+            assert_relative_eq!(dough_c(&warm_dough, time_h), celsius, epsilon = 0.05);
+        }
+        let warm_bowl = Temperatures {
+            bowl: vec![at(0.0, 40.0)],
+            dough: vec![at(0.0, 20.0)],
+            ..warm_dough
+        };
+        // x = 2.171 (exp(-0.6216 t) - exp(-5.2284 t))
+        for (time_h, celsius) in [(0.25, 21.27), (1.0, 21.15), (2.0, 20.63)] {
+            assert_relative_eq!(dough_c(&warm_bowl, time_h), celsius, epsilon = 0.05);
+        }
+    }
+
+    #[test]
+    fn interpolates_between_readings() {
+        let t = Temperatures {
+            dough: vec![at(1.0, 20.0), at(5.0, 30.0), at(7.0, 26.0)],
+            ..Default::default()
+        };
+        for (time_h, celsius) in [
+            (0.0, 20.0),
+            (2.0, 22.5),
+            (4.0, 27.5),
+            (6.0, 28.0),
+            (7.0, 26.0),
+        ] {
+            assert_relative_eq!(dough_c(&t, time_h), celsius, epsilon = 1e-6);
+        }
+    }
+
     #[test]
     fn readings_may_be_unsorted_and_repeated() {
         let dough = vec![at(2.0, 30.0), at(0.0, 20.0), at(2.0, 30.0)];

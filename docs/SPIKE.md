@@ -277,8 +277,13 @@ Give it the recordings of one rise, and add its `ready-…` folder if there is o
 from before the first scan, or more than 12 hours after the last, is left out. So are recordings of
 type *Empty bowl* and *Other*, such as the dough on the bare counter. It measures each, fits a growth curve
 (`rust/core/src/rise.rs`), and prints the rise now and when it reaches the target, with a likely
-range (8 in 10). "Never" means that some likely curves level off before the target. `--check` hides
-the last scan and forecasts it from the ones before, to show how far off the forecasts are.
+range (8 in 10). "May never get there" means that at least 1 in 10 likely curves level off before the target;
+"probably never" that more than 9 in 10 do. "Never" is anything beyond 96 hours. An impossible target, time or
+temperature stops it, with the reason.
+
+`--check` hides the last scan and forecasts it from the ones before, to show how far off the forecasts
+are. The likely times are for the dough's true volume, and the hidden scan has its own error, so
+expect about 1 in 4 to miss it, not 1 in 5 (`docs/RISE_RESEARCH.md`).
 
 Temperatures come from the recordings and set the speed (`rust/core/src/warmth.rs`): twice as fast
 per 10 °C. Without any, the dough is taken to be at 25 °C. The first guess of the curve and

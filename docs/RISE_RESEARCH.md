@@ -69,6 +69,53 @@ slows, so it may be too fast for very warm dough.
 - **Salt:** 1.5 % salt cut gas production by "only about 9 %". The article calls that minor, and
   blames slower rising mostly on stiffer gluten ([Cargill][cargill]).
 
+## How often the ranges are right
+
+Each likely range should hold the truth for 80 % of doughs. Checked on 2,000 simulated doughs per
+number, scanned every half hour at 25 °C with 8 % error per scan. "Any" doughs vary as the first
+guess says. "Slow" ones have a rate one spread below typical and a delay one spread above it (0.45 per
+hour, 0.9 h), "very slow" ones two (0.2 per hour, 1.4 h); "fast" ones the opposite of slow (2.2 per
+hour, −0.1 h). This shows whether the estimate is consistent, not whether real doughs follow the curve.
+
+Percent of doughs whose rise half an hour after the last scan was in the range, by number of scans:
+
+| Doughs | 1 | 2 | 3 | 4 | 5 | 6 | 12 |
+|---|---|---|---|---|---|---|---|
+| Any | 81 | 80 | 81 | 81 | 79 | 80 | 80 |
+| Slow | 99 | 89 | 90 | 89 | 84 | 83 | 77 |
+| Very slow | 98 | 38 | 28 | 54 | 73 | 78 | 79 |
+| Fast | 3 | 89 | 81 | 81 | 78 | 79 | 77 |
+
+Percent of doughs that did double, whose time of doubling was in the range:
+
+| Doughs | 1 | 2 | 3 | 4 | 5 | 6 | 12 |
+|---|---|---|---|---|---|---|---|
+| Any | 86 | 85 | 86 | 86 | 83 | 82 | 81 |
+| Slow | 100 | 100 | 99 | 98 | 90 | 86 | 81 |
+| Very slow | 43 | 20 | 78 | 89 | 93 | 91 | 82 |
+| Fast | 8 | 83 | 78 | 78 | 77 | 77 | 76 |
+
+Percent of forecasts by `proofreader-rise --check` that held the time of the next scan:
+
+| Doughs | 1 | 2 | 3 | 4 | 5 | 6 | 12 |
+|---|---|---|---|---|---|---|---|
+| Any | 82 | 81 | 79 | 76 | 73 | 75 | 72 |
+| Slow | 96 | 80 | 85 | 86 | 80 | 77 | 68 |
+| Very slow | 96 | 66 | 57 | 65 | 75 | 76 | 67 |
+| Fast | 12 | 89 | 76 | 75 | 75 | 76 | 76 |
+
+- For any dough the first table is 80 % by design, and a test keeps it so. A single kind of dough can
+  do better or worse. With one or two scans the estimate is mostly the first guess, so unusual doughs
+  fall outside: with up to 3 scans, very slow ones are often forecast too early. Past bakes should
+  fix that (issue #37).
+- The second table is above 80 % because doughs that never double are left out.
+- The check does worse as scans are added. Its range is for the true volume and gets narrower, but the
+  hidden scan is as noisy as ever. The range wasn't widened: when the dough is truly ready is
+  what matters, and `--check` should test the same range as the forecast.
+
+To print the numbers again, in `rust/`:
+`cargo test --release -p proofreader-core coverage_table -- --ignored --nocapture`
+
 ## How much was read
 
 - In full: Dalvi (in Portuguese) and the student experiment.
