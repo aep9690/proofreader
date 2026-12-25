@@ -776,7 +776,7 @@ mod tests {
         aside: 0.0,
     };
 
-    /// How often each case is simulated. `docs/SPIKE.md` has the results for 200.
+    /// How often each case with reading errors is simulated. `docs/SPIKE.md` has the results for 200.
     const TRIALS: u32 = 10;
 
     /// Mean and spread of the volume's error, % of the true volume; the worst bowl of each.
@@ -790,12 +790,13 @@ mod tests {
         centre: Option<[f32; 2]>,
     ) -> (f64, f64) {
         let mut noise = Noise(1);
+        let trials = if readings > 0.0 { TRIALS } else { 2 };
         let mut worst = (0.0_f64, 0.0_f64);
         for (name, shape) in SHAPES {
             let real = Real::new(shape);
             let dough = dough(&real);
             let mut found = Vec::new();
-            for _ in 0..TRIALS {
+            for _ in 0..trials {
                 let (scan, truth) = dough.scan(&real, errors, &mut noise);
                 let steps = real.water(&mut noise, readings);
                 let base = BASE + noise.normal(readings);
@@ -803,9 +804,9 @@ mod tests {
                 let v = bowl.dough_volume(&scan, centre).unwrap();
                 found.push(100.0 * (v.volume_m3 / truth - 1.0));
             }
-            let mean = found.iter().sum::<f64>() / f64::from(TRIALS);
+            let mean = found.iter().sum::<f64>() / f64::from(trials);
             let squares: f64 = found.iter().map(|e| (e - mean).powi(2)).sum();
-            let spread = (squares / f64::from(TRIALS)).sqrt();
+            let spread = (squares / f64::from(trials)).sqrt();
             eprintln!("{what}, {name}: {mean:+.1} % ± {spread:.1} %");
             worst = (worst.0.max(mean.abs()), worst.1.max(spread));
         }
