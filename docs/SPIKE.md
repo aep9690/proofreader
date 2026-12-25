@@ -46,7 +46,8 @@ normally stops and saves the recording, so this can't be tested on the phone alo
    image. A ring stays on that spot; if it drifts off, tracking went wrong and the sweep should be
    redone. Weight, temperature and notes are optional and can be edited until you tap Stop.
 5. **Tap Record**, then walk the phone slowly once around the box at about 45° above the table,
-   keeping the box in view: about 30 seconds. **Tap Stop.**
+   keeping the box in view: about 30 seconds. You can hold the phone sideways for a better angle; the
+   screen stays upright. **Tap Stop.**
 6. Repeat a few times: different distances, speeds, and with and without the placemat.
 
 What to watch while recording: large untinted holes on the box (no depth), the status line
