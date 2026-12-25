@@ -2,8 +2,9 @@
 //!
 //! Conventions (ARCore): the camera pose maps camera coordinates to world
 //! coordinates. Camera axes follow OpenGL: +x right, +y up, -z forward (into the
-//! scene). Depth images are in the sensor's native orientation, the same as the
-//! CPU camera image the intrinsics describe; pixel `(u, v)` has `v` pointing down.
+//! scene). Depth images are in the sensor's native orientation and have the
+//! field of view of the GPU camera texture, so scale the texture's intrinsics to them (see
+//! [`Intrinsics::scaled`]). Pixel `(u, v)` has `v` pointing down and its centre at whole numbers.
 
 use crate::CoreError;
 
@@ -28,8 +29,9 @@ impl Intrinsics {
     ///
     /// Pixels stay square: the image is scaled uniformly until it covers `to`, and the
     /// excess is cropped equally from both sides (a centre crop). With equal aspect
-    /// ratios this is plain scaling. Checked against recordings in which the table
-    /// plane comes out thinnest under this model (see docs/SPIKE.md).
+    /// ratios this is plain scaling. Pixel centres are at whole numbers, so the image's edge is
+    /// at -0.5; ARCore's own values at different image sizes follow this. Checked against
+    /// recordings in which the table plane comes out thinnest under this model (see docs/SPIKE.md).
     ///
     /// # Errors
     /// [`CoreError::InvalidIntrinsics`] if either size has a zero dimension.
@@ -46,8 +48,8 @@ impl Intrinsics {
         Ok(Self {
             fx: self.fx * s,
             fy: self.fy * s,
-            cx: self.cx * s - crop_x,
-            cy: self.cy * s - crop_y,
+            cx: (self.cx + 0.5) * s - 0.5 - crop_x,
+            cy: (self.cy + 0.5) * s - 0.5 - crop_y,
         })
     }
 
@@ -499,13 +501,13 @@ mod tests {
         let p = pixel_to_world(&depth, 160, (0.5, 0.5), &cam)
             .unwrap()
             .unwrap();
-        assert_relative_eq!(p[0], 0.0, epsilon = 2e-3);
+        assert_relative_eq!(p[0], 0.0, epsilon = 1e-6);
         assert_relative_eq!(p[2], -0.4);
         let p = pixel_to_world(&depth, 160, (0.75, 0.25), &cam)
             .unwrap()
             .unwrap();
-        assert_relative_eq!(p[0], 0.16, epsilon = 2e-3); // right of centre
-        assert_relative_eq!(p[1], 0.09, epsilon = 2e-3); // above centre
+        assert_relative_eq!(p[0], 0.16, epsilon = 1e-6); // right of centre
+        assert_relative_eq!(p[1], 0.09, epsilon = 1e-6); // above centre
     }
 
     #[test]
@@ -552,9 +554,8 @@ mod tests {
         for uv in [(0.5, 0.5), (0.2, 0.7), (0.9, 0.1)] {
             let p = pixel_to_world(&depth, 160, uv, &cam).unwrap().unwrap();
             let (u, v) = cam.projector().unwrap().project(p).unwrap();
-            // Scaling to the depth size moves the centre by up to half a depth pixel (#18).
-            assert_relative_eq!(u, uv.0, epsilon = 4e-3);
-            assert_relative_eq!(v, uv.1, epsilon = 7e-3);
+            assert_relative_eq!(u, uv.0, epsilon = 1e-5);
+            assert_relative_eq!(v, uv.1, epsilon = 1e-5);
         }
         let behind = cam.pose.transform([0.0, 0.0, 1.0]).unwrap();
         assert_eq!(cam.projector().unwrap().project(behind), None);
@@ -633,8 +634,31 @@ mod tests {
         let d = k.scaled((640, 480), (160, 90)).unwrap();
         assert_relative_eq!(d.fx, 114.5);
         assert_relative_eq!(d.fy, 114.25);
-        assert_relative_eq!(d.cx, 80.0);
-        assert_relative_eq!(d.cy, 45.0);
+        assert_relative_eq!(d.cx, 320.5 / 4.0 - 0.5);
+        assert_relative_eq!(d.cy, 240.5 / 4.0 - 0.5 - 15.0);
+    }
+
+    #[test]
+    fn scaling_matches_arcore_at_other_image_sizes() {
+        // Recorded on a Pixel 11 Pro: one camera, as ARCore reports it at each image size.
+        let k = |fx, fy, cx, cy| Intrinsics { fx, fy, cx, cy };
+        let at_1920 = k(1388.5621, 1390.0209, 968.098, 549.292);
+        let at_1280 = k(925.708_07, 926.6806, 645.232, 366.028);
+        let at_640 = k(462.854_03, 463.3403, 322.366, 242.764); // 4:3, so taller than the others
+        for (from, from_size, to, to_size) in [
+            (at_1920, (1920, 1080), at_1280, (1280, 720)),
+            (at_640, (640, 480), at_1280, (1280, 720)),
+            (at_640, (640, 480), at_1920, (1920, 1080)),
+        ] {
+            let d = from.scaled(from_size, to_size).unwrap();
+            assert_relative_eq!(d.fx, to.fx, epsilon = 2e-3);
+            assert_relative_eq!(d.fy, to.fy, epsilon = 2e-3);
+            assert_relative_eq!(d.cx, to.cx, epsilon = 2e-3);
+            assert_relative_eq!(d.cy, to.cy, epsilon = 2e-3);
+        }
+        // ARCore's 640-wide image shows more than the 1920-wide one, so only x is comparable.
+        let d = at_1920.scaled((1920, 1080), (640, 360)).unwrap();
+        assert_relative_eq!(d.cx, at_640.cx, epsilon = 2e-3);
     }
 
     #[test]
@@ -647,6 +671,6 @@ mod tests {
         };
         let d = k.scaled((1920, 1440), (256, 192)).unwrap();
         assert_relative_eq!(d.fx, 1000.0 * 256.0 / 1920.0);
-        assert_relative_eq!(d.cy, 720.0 * 192.0 / 1440.0);
+        assert_relative_eq!(d.cy, 720.5 * 192.0 / 1440.0 - 0.5);
     }
 }

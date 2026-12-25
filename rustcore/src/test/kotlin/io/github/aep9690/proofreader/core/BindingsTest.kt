@@ -50,7 +50,7 @@ class BindingsTest {
         val camera = TextureCamera(800f, 800f, 639.5f, 359.5f, 1280u, 720u, listOf(0f, 1f, 0f), listOf(0f, 0f, 0f, 1f))
         val p = checkNotNull(pixelToWorld(depth, 16u, 0.5f, 0.5f, camera))
         assertEquals(-0.31f, p.z, 1e-6f)
-        assertEquals(1f, p.y, 0.02f)
+        assertEquals(1f, p.y, 1e-6f)
         assertEquals(null, pixelToWorld(ByteArray(depth.size), 16u, 0.5f, 0.5f, camera))
     }
 

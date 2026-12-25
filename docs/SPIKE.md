@@ -59,8 +59,10 @@ says which ran). This comes from 11 recordings of the same unkneaded dough ball 
 bowl, one recording per setup, so small differences are not significant):
 
 - Every camera configuration used the same physical camera, without stereo or a depth sensor.
-- 1280×720 for both had the most high-confidence depth (44 % of the image centre at 25–30 cm).
-- A 640×480 texture nearly removed high-confidence depth (7–8 % at the same distance).
+- 1280×720 for both had the most high-confidence depth: 43 %. This is the share of pixels with a
+  confidence of at least 64 in the middle third of the image (in both directions), over the frames
+  whose median distance there was 25–30 cm.
+- A 640×480 texture had much less: 9–26 % in its three recordings.
 - ARCore's smoothed depth gave volumes 5–39 % below raw depth from the same recordings.
 - Fixed focus was not tested; it is sharp only far away, and dough is scanned at 25–40 cm.
 
@@ -98,8 +100,8 @@ app). With the phone connected over USB or wireless debugging:
 adb pull /sdcard/Download/Proofreader ~/   # creates or updates ~/Proofreader/
 ```
 
-A recording is about 45 kB per depth frame (160×90 on the Pixel 11 Pro) plus a ~50 kB camera
-snapshot each second: roughly 0.4 MB per second of recording.
+A recording is about 45 kB per depth frame (160×90 on the Pixel 11 Pro) plus a ~170 kB
+camera snapshot each second: roughly 0.5 MB per second of recording.
 
 ## Looking at a recording
 
@@ -202,8 +204,11 @@ The app writes this in `app/.../recording/RecordingFormat.kt`; the Python reader
   first recordings: the table comes out level (normal along world +y).
 - The depth image has the shape and field of view of the GPU camera texture: 160×90 for a 16:9
   texture, 160×120 for 4:3. So we scale the **texture** intrinsics to the depth size. Scaling the
-  CPU image's (as before 2026-12-24) is wrong when the image is 16:9 and the texture 4:3: in
-  `rec-20261224-141627` it tilted the level counter by 12° instead of 1°. Version 1 recordings
+  CPU image's (as before 2026-12-24) is wrong when the image is 16:9 and the texture 4:3. To check,
+  we projected each depth image into the one 10 frames later and compared the depths. The median
+  difference fell from 7.0 to 1.1 mm in `rec-20261224-141627` and from 9.2 to 1.9 mm in
+  `rec-20261224-141703` (all pixels with a confidence of at least 1, in the longest part without a
+  tracking jump). Version 1 recordings
   have no texture intrinsics; for their 640×480 image, the centre crop in `Intrinsics::scaled`
   gives the same result.
 - The depth overlay uses the camera texture's coordinates; if the tint looks shifted or rotated
