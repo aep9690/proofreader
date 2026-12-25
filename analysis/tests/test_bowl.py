@@ -154,6 +154,7 @@ def test_rise_of_dough_in_a_bowl(tmp_path: Path, capsys: pytest.CaptureFixture[s
     assert rise_main([*recordings, "--bowl", str(wide)]) == 0
     out = capsys.readouterr().out
     assert "counting the hidden air under the dough:\n  rise at 80 min: " in out
+    assert out.index("the rest uses only the likely volumes") < out.index("chance of ever")
     (middle, low, high), (same, lower, higher) = [[int(v) for v in r] for r in rise.findall(out)]
     assert same == middle
     assert lower <= low
@@ -201,8 +202,11 @@ def test_says_what_is_wrong_with_a_file(
     path.write_text(text, encoding="utf-8")
     with pytest.raises(ValueError, match=message):
         load_bowl(path)
-    assert volume_main([str(tmp_path), "--bowl", str(path)]) == 1
-    assert message in capsys.readouterr().out
+    for command in (volume_main, rise_main):
+        assert command([str(tmp_path), "--bowl", str(path)]) == 1
+        out = capsys.readouterr().out
+        assert out.startswith(f"{path}: ")
+        assert message in out
 
 
 def test_wrong_bowl_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

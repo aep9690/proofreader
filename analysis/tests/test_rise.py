@@ -135,6 +135,47 @@ def test_a_scan_given_twice_is_not_its_own_forecast() -> None:
     assert bake.forecasts() == Bake(START, GROWING).forecasts()
 
 
+def test_hidden_air_widens_both_ends() -> None:
+    bake = Bake(START, GROWING)
+    # More hidden air makes this rise larger and the target sooner; less, the reverse.
+    share = [(0.8, 1.3), (0.9, 1.2), (0.95, 1.1), (1.0, 1.0)]
+    ranges = [(v * low, v * high) for (_, v), (low, high) in zip(GROWING, share, strict=True)]
+    now = GROWING[-1][0]
+    least, most = (
+        Bake(START, [(h, r[i]) for (h, _), r in zip(GROWING, ranges, strict=True)]).estimate(1, now)
+        for i in (0, 1)
+    )
+    likely = bake.estimate(1, now)
+    assert least.rise[2] > likely.rise[2]
+    assert most.rise[0] < likely.rise[0]
+    assert least.target_time_h[0] < likely.target_time_h[0]
+    assert most.target_time_h[2] > likely.target_time_h[2]
+    assert cli._with_hidden_air(bake, ranges, 1) == (
+        (most.rise[0], likely.rise[1], least.rise[2]),
+        (least.target_time_h[0], likely.target_time_h[1], most.target_time_h[2]),
+    )
+
+
+def test_skips_a_scan_that_could_be_all_hidden_air(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def measured(rec: Recording, _bowl: object) -> SimpleNamespace:
+        low = 0.0 if rec.path.name == "bad" else 0.9e-3
+        return SimpleNamespace(volume_m3=1e-3, range_m3=(low, 1.1e-3), touching=0.0)
+
+    monkeypatch.setattr(cli, "measure_dough", measured)
+    bowl = SimpleNamespace(dough_volume=lambda dough: dough)
+    monkeypatch.setattr(cli, "load_bowl", lambda _path: bowl)
+    folders = [
+        str(recorded(tmp_path / name, time, scan_type="rising"))
+        for name, time in (("bad", "20:00:00"), ("good", "20:30:00"))
+    ]
+    assert rise_main([*folders, "--bowl", "bowl.toml"]) == 0
+    out = capsys.readouterr().out
+    assert "bad: skipped: nearly all of it could be hidden air" in out
+    assert "good:    0 min  1.00 L (0.90 to 1.10)" in out
+
+
 def run(
     root: Path, monkeypatch: pytest.MonkeyPatch, litres: list[float], *options: str, **meta: object
 ) -> int:

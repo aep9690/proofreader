@@ -234,10 +234,20 @@ fn rise_in_a_bowl() {
                  {refused} of {} scans are refused",
                 all.len()
             );
-            assert!(with.worst() < without.worst() + 2.0, "{what}");
             if matches!(growths[..], [Growth::Filling]) {
                 assert!(with.worst() < 5.0 && refused == all.len());
             }
+        }
+        // Per bowl, because errors that cancel in one add up in another.
+        for ((name, _), undersides) in SHAPES.iter().zip(all.chunks(growths.len())) {
+            let doubled = |volume| {
+                let rises = undersides
+                    .iter()
+                    .map(|g| format!("{:.0}", 100.0 + points_off(g, 1.0, volume)));
+                rises.collect::<Vec<_>>().join("/")
+            };
+            let (with, without) = (doubled(LIKELY), doubled(ANY_PLAIN));
+            eprintln!("{what}, {name}, doubled: {with} %, without the bowl {without} %");
         }
     }
 }

@@ -230,6 +230,7 @@ scan with the wrong type can't be recognised, unless the dough doesn't fit in th
 The forecast uses the likely volumes. The hidden air under the dough is then counted by also
 forecasting from the least volume of every scan, and from the most, and printing a likely range that
 covers all three. If the dough is at the wall in every scan, that usually changes little or nothing.
+The chance of reaching the target, the rise at a ready mark and `--check` use only the likely volumes.
 
 Simulated with dough that grows in the same six made-up bowls, with perfect scans
 (`cargo test --release -p proofreader-core in_a_bowl -- --include-ignored --nocapture`, about a minute).
@@ -253,10 +254,24 @@ compared with the forecast from the true volumes. What this says:
   so the forecast rested on the early ones.
 - Once the dough is at the wall, the correction is nearly exact.
 - While a ball stays clear of the wall, the correction hardly matters: the volume is off by about the same
-  share in every scan, so the rise is right with or without it.
-- When a ball sinks out to the wall, the correction helps only partly. The first volume is then too small and the later
-  ones are right, so the rise looks too large and the forecast is too early. For a tight ball it is not
-  reliable: when risen by half, the measured rise was 39 to 87 % with the bowl, and 35 to 89 % without.
+  share in every scan, so the rise is right with or without it. The 93 to 120 % for the ball that stays
+  round comes from bowls where the growing ball reaches the wall.
+- **In steep, steel-like bowls, a tight ball that sinks out to the wall gets a rise that is further off with
+  the correction than without.** The first volume comes out too small, which makes the rise too large.
+  Without the bowl, the space counted under the dough makes the rise smaller, and the two errors partly
+  cancel; the correction removes only the second. The gain there is only that the scans aren't refused.
+
+Balls that spread to the wall, per bowl: the rise measured when doubled (100 %), for a round / normal / flat
+underside. "Without" is as if no scan were refused.
+
+| Bowl | Tight ball: with the bowl | Without | Ball: with the bowl | Without |
+| --- | --- | --- | --- | --- |
+| Steel-like | 112 / 125 / 145 % | 96 / 108 / 123 % | 91 / 102 / 117 % | 96 / 105 / 119 % |
+| Steep | 115 / 129 / 149 % | 95 / 108 / 129 % | 94 / 105 / 121 % | 96 / 108 / 126 % |
+| Round corner | 115 / 128 / 149 % | 97 / 111 / 133 % | 94 / 105 / 121 % | 98 / 111 / 130 % |
+| Round wall | 114 / 128 / 147 % | 105 / 119 / 136 % | 94 / 104 / 120 % | 105 / 116 / 133 % |
+| Sphere | 116 / 129 / 149 % | 120 / 134 / 156 % | 95 / 106 / 117 % | 120 / 133 / 146 % |
+| Cone | 115 / 128 / 148 % | 122 / 138 / 163 % | 92 / 99 / 105 % | 122 / 132 / 141 % |
 
 The share of doughs that doubled later than the likely range said, with scans 8 % off:
 

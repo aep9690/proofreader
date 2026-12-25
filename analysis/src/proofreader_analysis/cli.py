@@ -187,6 +187,7 @@ def rise_main(argv: list[str] | None = None) -> int:
             print("counting the hidden air under the dough:")
             print(f"  rise at {now * 60:.0f} min: {_rise(rise)}")
             print(f"  target {args.target:g}%: {_when(target_time)}")
+            print("the rest uses only the likely volumes:")
     print(f"chance of ever reaching it: {est.target_chance:.0%}")
     for hours in judged:
         print(f"judged ready at {hours * 60:.0f} min: {_rise(bake.estimate(target, hours).rise)}")
