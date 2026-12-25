@@ -112,6 +112,7 @@ def rise_main(argv: list[str] | None = None) -> int:
     bake: Bake | None = None
     for _, rec in recs:
         if rec.scan_type in {"empty_bowl", "other"}:
+            print(f"{rec.path.name}: skipped: type {rec.scan_type}")
             continue
         try:
             volume = measure_dough(rec).volume_m3

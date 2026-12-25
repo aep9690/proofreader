@@ -57,21 +57,21 @@ internal fun BackHeader(
     }
 }
 
-/** A row that opens another screen. */
+/** A row of a list. With [onOpen] it opens another screen, and has a chevron. */
 @Composable
-internal fun OpenRow(
+internal fun ListRow(
     title: String,
     status: String,
-    onOpen: () -> Unit,
     modifier: Modifier = Modifier,
     detail: String? = null,
     highlight: Boolean = false,
+    onOpen: (() -> Unit)? = null,
 ) {
     Row(
         modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clickable(role = Role.Button, onClick = onOpen)
+            .then(if (onOpen == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onOpen))
             .drawBehind { drawLine(Divider, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }
             .padding(vertical = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -82,15 +82,20 @@ internal fun OpenRow(
             detail?.let { BasicText(it, style = Style.small) }
         }
         BasicText(status, style = Style.body.copy(color = if (highlight) Accent else Secondary), maxLines = 1)
-        Canvas(Modifier.size(8.dp, 14.dp)) {
-            val chevron =
-                Path().apply {
-                    moveTo(1.dp.toPx(), 1.dp.toPx())
-                    lineTo(7.dp.toPx(), 7.dp.toPx())
-                    lineTo(1.dp.toPx(), 13.dp.toPx())
-                }
-            drawPath(chevron, Secondary, style = Stroke(2.dp.toPx()))
-        }
+        if (onOpen != null) OpenChevron()
+    }
+}
+
+@Composable
+private fun OpenChevron(modifier: Modifier = Modifier) {
+    Canvas(modifier.size(8.dp, 14.dp)) {
+        val chevron =
+            Path().apply {
+                moveTo(1.dp.toPx(), 1.dp.toPx())
+                lineTo(7.dp.toPx(), 7.dp.toPx())
+                lineTo(1.dp.toPx(), 13.dp.toPx())
+            }
+        drawPath(chevron, Secondary, style = Stroke(2.dp.toPx()))
     }
 }
 

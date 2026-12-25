@@ -152,7 +152,7 @@ fun SpikeScreen(
                 )
             }
         }
-        Covers(screen, todo, onShow = { screen = it })
+        Covers(screen, todo, core, onShow = { screen = it })
     }
 }
 

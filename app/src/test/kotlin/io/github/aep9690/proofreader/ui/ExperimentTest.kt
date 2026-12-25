@@ -123,6 +123,40 @@ class ExperimentTest {
         }
 
     @Test
+    fun aRejectedScanSaysWhatToTypeAgain() {
+        with(Walk(Experiment.FULL_RISE)) {
+            val typed = { type(notes = "recipe", weight = "1090", air = "70", dough = "78") }
+            typed()
+            tap()
+            record(seconds = 9)
+            assertEquals("only 9 s; record at least 25 s. $RETYPE", problem(2))
+            typed()
+            tap()
+            record()
+            // The second needs no typing.
+            tap()
+            record(seconds = 9)
+            assertEquals("only 9 s; record at least 25 s", problem(2))
+        }
+        with(Walk(Experiment.TURN_BOWL)) {
+            type(notes = "side 1")
+            record()
+            assertTrue(problem(2), problem(2).endsWith(RETYPE))
+        }
+        with(Walk(Experiment.BOWL_SHAPE)) {
+            record(seconds = 9)
+            assertEquals("only 9 s; record at least 25 s", problem(1))
+        }
+    }
+
+    @Test
+    fun aTickByHandShowsThePhonesCount() {
+        val check = checkNotNull(Experiment.FULL_RISE.steps[2].check)
+        val line = checkedBy(check, Progress(passes = 1, byHand = true), ticked = true)
+        assertEquals("Ticked by you · phone counted 1 of 3", line)
+    }
+
+    @Test
     fun poorRecordingsSayWhatWasWrong() {
         val step = Experiment.FULL_RISE.steps[4]
         val poor =
@@ -172,6 +206,21 @@ class ExperimentTest {
             Progress.load("0,2,1h", 4),
         )
         assertEquals(listOf(Progress(), Progress()), Progress.load("x,-3,7", 2))
+    }
+
+    @Test
+    fun opensAtTheStepInProgress() {
+        fun current(saved: String) =
+            currentStep(Experiment.FULL_RISE.steps, Progress.load(saved, Experiment.FULL_RISE.steps.size))
+        assertNull(current(""))
+        assertNull(current("0h,2,3,1,2,1,0h"))
+        assertEquals(1, current("0h"))
+        assertEquals(2, current("0h,2,1"))
+        // Begun, although an earlier step was never ticked.
+        assertEquals(2, current("0,2,1"))
+        assertEquals(0, current("0,2,3"))
+        val failed = List(3) { Progress(problem = "only 9 s".takeIf { _ -> it == 1 }) }
+        assertEquals(1, currentStep(Experiment.FULL_RISE.steps.take(3), failed))
     }
 
     private companion object {

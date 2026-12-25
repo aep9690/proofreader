@@ -55,3 +55,17 @@ internal data class Progress(
         private const val BY_HAND = "h"
     }
 }
+
+/**
+ * Index of the step to show when a test is opened: the first open one the phone has counted
+ * something for or complained about, or else the first open one. Null if nothing has been done yet
+ * or everything is.
+ */
+internal fun currentStep(
+    steps: List<Step>,
+    progress: List<Progress>,
+): Int? {
+    val open = steps.indices.filterNot { progress[it].isTicked(steps[it]) }
+    val begun = open.firstOrNull { progress[it].passes > 0 || progress[it].problem != null }
+    return (begun ?: open.firstOrNull()).takeIf { progress.any { it != Progress() } }
+}

@@ -19,6 +19,8 @@ internal class TodoState(
     /** Null until [load] is done; until then nothing can be changed. */
     private var store by mutableStateOf<SharedPreferences?>(null)
 
+    val loaded: Boolean get() = store != null
+
     /** What happened before [load] was done. */
     private val early = mutableListOf<TestEvent>()
 

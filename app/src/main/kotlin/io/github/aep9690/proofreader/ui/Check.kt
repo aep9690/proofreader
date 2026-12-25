@@ -75,9 +75,21 @@ internal fun scan(
     if (!mine) {
         null
     } else {
-        (flaw(event, seconds) ?: missing(event.details, passes))?.let { Verdict.Fail(it) } ?: Verdict.Pass
+        val reason = flaw(event, seconds) ?: missing(event.details, passes)
+        val typed = notes.isNotEmpty() || missing(ScanDetails(event.details.type), passes) != null
+        when {
+            reason == null -> Verdict.Pass
+
+            // After a storage error, what was typed usually stays on screen.
+            typed && event.saved -> Verdict.Fail("$reason. $RETYPE")
+
+            else -> Verdict.Fail(reason)
+        }
     }
 }
+
+/** Added for steps that need typing, or the next recording would fail too. */
+internal const val RETYPE = "Stop cleared the notes and temperatures: type them again"
 
 /** Good recordings of 2026-12-24 saved 5.6 to 8.9 depth images per second. */
 private const val MIN_FRAMES_PER_S = 3
@@ -106,9 +118,9 @@ private fun flaw(
 private fun unmarked(scan: TestEvent.Recorded): String? {
     val target =
         when (scan.details.type) {
+            // Nothing in it to mark, and shiny steel often has no depth.
             ScanType.EMPTY_BOWL -> return null
 
-            // nothing in it to mark, and shiny steel often has no depth
             ScanType.OTHER -> "object"
 
             else -> "dough"

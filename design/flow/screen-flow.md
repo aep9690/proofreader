@@ -15,6 +15,13 @@ flowchart TD
   haSensor -->|sensor picked| settingsConn[Settings - connected]
   settingsConn -->|back| goRecipes2([go: Recipes])
 
+  %% Tests, only while developing
+  settings -->|tap To do| todo[To do - list of tests]
+  todo -->|tap a test| test[Test: goal, requirements, instructions]
+  test -->|Start or Continue| goScan([go: scan page])
+  scanPage[Scan page, while developing] -->|tap settings icon| goSettings2([go: Settings])
+  scanPage -->|see steps| goTest([go: Test])
+
   %% Recipe
   recipes -->|tap + or a recipe| newRecipe[New Recipe]
   recipes -->|tap active bake| goGraph1([go: graph])
@@ -79,6 +86,8 @@ flowchart TD
   savedRecipe[Saved recipe] -->|tap history icon| pastBakes[Past bakes]
   pastBakes -->|swipe, tap trash| deleted2[Deleted, with Undo]
 ```
+
+The To do screens and the scan page are for development. Until Recipes exists, the scan page is the app's main screen, and back from Settings goes there.
 
 ## Notes from the board
 

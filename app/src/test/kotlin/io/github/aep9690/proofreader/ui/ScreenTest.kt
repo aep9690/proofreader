@@ -36,4 +36,13 @@ class ScreenTest {
                 Experiment.entries.map { status(todo, it) },
             )
         }
+
+    @Test
+    fun runningIsFirstAndDoneIsLast() {
+        val done = setOf(Experiment.PHONE_CHECK, Experiment.BOWL_SHAPE)
+        val (phone, box, bowl, turn, rise) = Experiment.entries
+        assertEquals(listOf(rise, box, turn, phone, bowl), listOrder(rise) { it in done })
+        assertEquals(listOf(bowl, box, turn, rise, phone), listOrder(bowl) { it in done })
+        assertEquals(listOf(box, turn, rise, phone, bowl), listOrder(null) { it in done })
+    }
 }

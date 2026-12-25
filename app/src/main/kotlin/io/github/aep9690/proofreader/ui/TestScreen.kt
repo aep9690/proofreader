@@ -1,5 +1,6 @@
 package io.github.aep9690.proofreader.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,14 +17,23 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlin.math.roundToInt
 
 /** One test: what it is for, what it needs, its steps, and a button that starts it. */
 @Composable
@@ -61,24 +71,47 @@ private fun Instructions(
     experiment: Experiment,
     modifier: Modifier = Modifier,
 ) {
-    val progress = todo.progress(experiment)
-    Column(modifier.verticalScroll(rememberScrollState())) {
+    val scroll = rememberScrollState()
+    Column(modifier.verticalScroll(scroll)) {
         Section("Goal")
         BasicText(experiment.goal, style = Style.body)
         Section("Requirements")
         experiment.requirements.forEach { BasicText(it, Modifier.padding(bottom = 4.dp), style = Style.body) }
         Section("Instructions · ${todo.ticked(experiment)} of ${experiment.steps.size}")
-        if (todo.unmatched == experiment) {
-            BasicText(
-                "Last recording matched no step: check the scan type and notes",
-                style = Style.small.copy(color = Accent),
-            )
-        }
-        experiment.steps.zip(progress).forEachIndexed { i, (step, p) ->
+        // Not before the ticks are known: they decide where to scroll.
+        if (todo.loaded) Steps(todo, experiment, scroll)
+    }
+}
+
+/** The steps. When they appear, [scroll] jumps to the current one, and then leaves the user in peace. */
+@Composable
+private fun Steps(
+    todo: TodoState,
+    experiment: Experiment,
+    scroll: ScrollState,
+) {
+    val progress = todo.progress(experiment)
+    val unmatched = todo.unmatched == experiment
+    val current = currentStep(experiment.steps, progress) ?: 0.takeIf { unmatched }
+    val tops = remember { mutableStateMapOf<Int, Int>() }
+    LaunchedEffect(Unit) {
+        // The position is known only after the first layout.
+        if (current != null) scroll.scrollTo(snapshotFlow { tops[current] }.filterNotNull().first())
+    }
+    experiment.steps.zip(progress).forEachIndexed { i, (step, p) ->
+        Column(Modifier.onPlaced { tops[i] = it.positionInParent().y.roundToInt() }) {
+            // With the current step, so that it is in sight.
+            if (unmatched && i == current) {
+                BasicText(
+                    "Last recording matched no step: check the scan type and notes",
+                    Modifier.padding(top = 14.dp),
+                    style = Style.small.copy(color = Accent),
+                )
+            }
             StepRow(i + 1, step, p, onToggle = { todo.toggle(experiment, i) })
         }
-        if (progress.any { it != Progress() }) StartOver(onConfirm = { todo.clear(experiment) })
     }
+    if (progress.any { it != Progress() }) StartOver(onConfirm = { todo.clear(experiment) })
 }
 
 /** Forgets every tick, so a stray touch doesn't count: it needs a second tap soon. */
@@ -104,7 +137,7 @@ private fun Section(
     title: String,
     modifier: Modifier = Modifier,
 ) {
-    BasicText(title, modifier.padding(top = 20.dp, bottom = 6.dp), style = Style.section)
+    BasicText(title, modifier.padding(top = 28.dp, bottom = 8.dp), style = Style.section)
 }
 
 /** Tapping anywhere on the row ticks or unticks it. */
@@ -142,13 +175,13 @@ private fun StepRow(
     }
 }
 
-private fun checkedBy(
+internal fun checkedBy(
     check: Check,
     progress: Progress,
     ticked: Boolean,
 ): String =
     when {
-        progress.byHand -> "Ticked by you"
+        progress.byHand -> "Ticked by you · phone counted ${progress.passes} of ${check.needed}"
         ticked -> "Checked by the phone"
         check.needed > 1 -> "The phone checks this · ${progress.passes} of ${check.needed}"
         else -> "The phone checks this"

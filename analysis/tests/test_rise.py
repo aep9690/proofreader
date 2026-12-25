@@ -94,8 +94,8 @@ def test_command_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Non
     assert "missing: skipped" in out
     assert "first:    0 min" in out
     assert "later:   40 min" in out
-    assert "bowl" not in out
-    assert "counter" not in out
+    assert "bowl: skipped: type empty_bowl" in out
+    assert "counter: skipped: type other" in out
     assert "target 100%: at" in out
     assert "check: the last scan" in out
     assert "judged ready at 60 min" in out

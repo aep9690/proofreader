@@ -18,13 +18,25 @@ internal fun TodoScreen(
 ) {
     Cover("To do", onBack, modifier) {
         Column(Modifier.padding(top = 12.dp).verticalScroll(rememberScrollState())) {
-            Experiment.entries.forEach {
+            listOrder(todo.running) { todo.ticked(it) == it.steps.size }.forEach {
                 val status = status(todo, it)
-                OpenRow(it.label, status, { onOpen(it) }, detail = it.title, highlight = status == RUNNING)
+                ListRow(
+                    it.label,
+                    status,
+                    detail = it.title,
+                    highlight = status == RUNNING,
+                    onOpen = { onOpen(it) },
+                )
             }
         }
     }
 }
+
+/** The running test first, then unfinished ones, then finished ones. */
+internal fun listOrder(
+    running: Experiment?,
+    isDone: (Experiment) -> Boolean,
+): List<Experiment> = Experiment.entries.sortedWith(compareBy({ it != running }, isDone))
 
 internal fun status(
     todo: TodoState,
@@ -32,8 +44,8 @@ internal fun status(
 ): String {
     val ticked = todo.ticked(experiment)
     return when {
-        ticked == experiment.steps.size -> "Done"
         todo.running == experiment -> RUNNING
+        ticked == experiment.steps.size -> "Done"
         else -> "$ticked of ${experiment.steps.size}"
     }
 }

@@ -12,7 +12,7 @@ import io.github.aep9690.proofreader.R
 /** Text styles of the design (design/DESIGN.md, "Visual design"). */
 internal object Style {
     val title = text(size = 28, line = 34, weight = FontWeight.Medium)
-    val section = text(size = 13, line = 18, weight = FontWeight.Medium).copy(color = Accent)
+    val section = text(size = 20, line = 26, weight = FontWeight.Medium).copy(color = Accent)
     val body = text(size = 16, line = 22)
     val small = text(size = 13, line = 18).copy(color = Secondary)
     val button = text(size = 18, line = 24, weight = FontWeight.Bold)
