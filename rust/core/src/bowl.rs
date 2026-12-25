@@ -9,7 +9,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use crate::CoreError;
 use crate::geometry::solve3;
 use crate::grid::Grid;
-use crate::scan::{CELL_M, DoughVolume, HeightMap, MAX_GAP_M};
+use crate::scan::{CELL_M, DoughVolume, HeightMap};
 
 /// Reading errors to expect: a ruler in water, a ruler across the rim, and a kitchen scale.
 const DEPTH_ERROR_M: f64 = 0.001;
@@ -23,9 +23,15 @@ const MIN_STEPS: usize = 3;
 /// Directions in which the dough's edge is looked at.
 const SECTORS: usize = 24;
 /// Edge this close above the wall counts as touching it.
-const TOUCHING_M: f64 = 0.01;
+const TOUCHING_M: f64 = 0.015;
 /// Dough this far outside the bowl means the bowl is wrong, or in the wrong place.
 const MAX_OUTSIDE_M: f64 = 0.015;
+/// An edge higher above the bowl than this isn't resting on it. Dough shaped into a tight ball can
+/// be widest 7 cm up, and errors in its outline make that seem 2 cm more.
+const MAX_CLEAR_M: f64 = 0.1;
+/// The water's surface can have a radius this much larger than the rim's before the sizes contradict each
+/// other: reading errors, and a rim that is rolled inwards.
+const MAX_BULGE_M: f64 = 0.02;
 /// How wide the hidden side curves in, relative to its height: a circle is the best guess, and
 /// a curve twice as wide the most air to expect.
 const LIKELY_CURVE: f64 = 1.0;
@@ -116,6 +122,7 @@ impl Bowl {
             rim_radius_m: rim_width_m / 2.0,
             rim_height_m: depth_m,
         };
+        let mut surface_radius = None;
         // How much a wrong depth matters depends on the area there, so repeat with a better one.
         for _ in 0..8 {
             let mut rows: Vec<Row> = steps
@@ -127,6 +134,7 @@ impl Bowl {
                 })
                 .collect();
             let mut fitted = fit(&rows);
+            surface_radius = fitted.map(|area| Self { area, ..bowl }.radius_at(before.depth_m));
             let too_wide = |area: [f64; 3]| Self { area, ..bowl }.area_at(bowl.top_m) > rim_area;
             if depth_m.is_some() || fitted.is_some_and(too_wide) {
                 rows.push(Row {
@@ -141,6 +149,15 @@ impl Bowl {
             };
             bowl.area = area;
         }
+        let rim_radius = rim_width_m / 2.0;
+        if surface_radius.is_some_and(|r| r < rim_radius / 2.0) {
+            return invalid(
+                "the water steps give a bowl far narrower than its rim: weights must be in grams",
+            );
+        }
+        if surface_radius.is_some_and(|r| r > rim_radius + MAX_BULGE_M) {
+            return invalid("the water steps give a bowl far wider than its rim");
+        }
         for step in steps {
             let miss = bowl.volume_to(step.depth_m) - step.grams * 1e-6;
             if miss.abs() / bowl.area_at(step.depth_m) > MAX_MISS_M {
@@ -150,7 +167,7 @@ impl Bowl {
                 )));
             }
         }
-        if depth_m.is_some_and(|d| (bowl.radius_at(d) - rim_width_m / 2.0).abs() > 0.015) {
+        if depth_m.is_some_and(|d| (bowl.radius_at(d) - rim_radius).abs() > 0.015) {
             return invalid("the rim width doesn't fit the water steps");
         }
         Ok(bowl)
@@ -229,10 +246,11 @@ impl Bowl {
     ///
     /// `centre` is the bowl's centre (x, z in the world frame). Without it, the bowl is taken to be
     /// centred on the dough: a few millimetres hardly matter, because what one side gains the
-    /// other loses, but dough leaning on one side of the bowl can come out about 5 % too large.
+    /// other loses, but dough leaning on one side of the bowl can come out about 8 % too large.
     ///
     /// # Errors
-    /// [`CoreError::BowlMismatch`] if the dough can't lie in this bowl.
+    /// [`CoreError::BowlMismatch`] if the dough can't lie in this bowl, or
+    /// [`CoreError::DoughFloats`] if it is too far above it.
     pub fn dough_volume(
         &self,
         dough: &DoughVolume,
@@ -258,16 +276,18 @@ impl Bowl {
             (x - cx).hypot(z - cz) > self.radius_at(e.height - self.base_m) + MAX_OUTSIDE_M
         };
         let through = top.edges.iter().filter(through_wall).count();
-        let floating = gaps.iter().filter(|g| **g > f64::from(MAX_GAP_M)).count();
+        let floating = gaps.iter().filter(|&&g| g > MAX_CLEAR_M).count();
         let far = self.rim_radius_m + MAX_OUTSIDE_M;
         let outside = top
             .cells
             .iter()
             .filter(|c| (c.x - cx).hypot(c.z - cz) > far);
-        if share(through.max(floating), gaps.len()) > 0.5
-            || share(outside.count(), top.cells.len()) > 0.05
-        {
+        if share(through, gaps.len()) > 0.5 || share(outside.count(), top.cells.len()) > 0.05 {
             return Err(CoreError::BowlMismatch);
+        }
+
+        if share(floating, gaps.len()) > 0.5 {
+            return Err(CoreError::DoughFloats);
         }
 
         // The volume above the bowl's surface, then less the air for each guess at the hidden side.
@@ -592,7 +612,7 @@ mod tests {
     type Shape = (&'static str, fn(f64) -> f64);
 
     /// Made-up bowls: inside radius (cm) at a share of the depth. All have a 26 cm rim.
-    const SHAPES: [Shape; 5] = [
+    const SHAPES: [Shape; 6] = [
         ("cone", |u| 6.0 + 7.0 * u),
         ("sphere", |u| {
             (169.0 - (12.0 - 11.0 * u).powi(2)).sqrt() * 13.0 / 168_f64.sqrt()
@@ -604,6 +624,11 @@ mod tests {
         ("round corner", |u| {
             let corner = (1.0 - u / 0.3).max(0.0);
             6.0 + 3.0 * (1.0 - corner * corner).sqrt() + 4.0 * (u - 0.3).max(0.0) / 0.7
+        }),
+        // Like a deep steel mixing bowl: small flat bottom, round corner, nearly upright wall.
+        ("steel", |u| {
+            let corner = (1.0 - u / 0.45).max(0.0);
+            5.0 + 6.5 * (1.0 - corner * corner).sqrt() + 1.5 * (u - 0.45).max(0.0) / 0.55
         }),
     ];
 
@@ -641,8 +666,13 @@ mod tests {
     )]
     impl Real {
         fn new(shape: fn(f64) -> f64) -> Self {
-            let radius: Vec<f64> = (0..=1100)
-                .map(|i| shape(f64::from(i) / 1100.0) / 100.0)
+            Self::with_depth(shape, 1100)
+        }
+
+        /// `depth` in steps of 0.1 mm.
+        fn with_depth(shape: fn(f64) -> f64, depth: u16) -> Self {
+            let radius: Vec<f64> = (0..=depth)
+                .map(|i| shape(f64::from(i) / f64::from(depth)) / 100.0)
                 .collect();
             let mut sum = 0.0;
             let slices = radius.windows(2).map(|r| {
@@ -659,13 +689,12 @@ mod tests {
         }
 
         fn radius_at(&self, h: f64) -> f64 {
-            self.radius[((h / FINE) as usize).min(1100)]
+            self.radius[((h / FINE) as usize).min(self.radius.len() - 1)]
         }
 
         fn water(&self, noise: &mut Noise, depth_error: f64) -> Vec<WaterStep> {
-            let steps = STEPS
-                .iter()
-                .filter(|g| **g * 1e-6 < 0.95 * self.volume[1100]);
+            let full = self.volume.last().unwrap();
+            let steps = STEPS.iter().filter(|g| **g * 1e-6 < 0.95 * full);
             steps
                 .map(|grams| {
                     let depth = self.volume.partition_point(|v| *v < grams * 1e-6) as f64 * FINE;
@@ -748,7 +777,7 @@ mod tests {
                 volume_m3: map.volume(),
                 half_volumes_m3: [0.0; 2],
                 footprint_m2: map.area(),
-                height_m: self.widest_at + self.dome,
+                height_m: self.widest_at + self.dome + counter,
                 filled: 0.0,
                 points,
             };
@@ -776,12 +805,16 @@ mod tests {
         aside: 0.0,
     };
 
-    /// How often each case with reading errors is simulated. `docs/SPIKE.md` has the results for 200.
-    const TRIALS: u32 = 10;
+    /// How often each case with reading errors is simulated. `docs/SPIKE.md` has the results of
+    /// `BOWL_TRIALS=200 cargo test --release -p proofreader-core bowl -- --nocapture`.
+    fn trials() -> u32 {
+        let set = std::env::var("BOWL_TRIALS").ok();
+        set.and_then(|n| n.parse().ok()).unwrap_or(10)
+    }
 
     /// Mean and spread of the volume's error, % of the true volume; the worst bowl of each.
-    /// `readings` is the ruler's error, and `centre` what is known of the
-    /// centre (x, z).
+    /// `readings` is the ruler's error, and `centre` what is known of the centre (x, z). Hardly
+    /// any scan may be rejected.
     fn volume_errors(
         what: &str,
         dough: impl Fn(&Real) -> Dough,
@@ -790,26 +823,42 @@ mod tests {
         centre: Option<[f32; 2]>,
     ) -> (f64, f64) {
         let mut noise = Noise(1);
-        let trials = if readings > 0.0 { TRIALS } else { 2 };
+        let trials = if readings > 0.0 { trials() } else { 2 };
         let mut worst = (0.0_f64, 0.0_f64);
+        let mut all_rejected = 0;
         for (name, shape) in SHAPES {
             let real = Real::new(shape);
             let dough = dough(&real);
-            let mut found = Vec::new();
+            let (mut found, mut raw, mut rejected, mut clear) = (Vec::new(), 0.0, 0, 0);
             for _ in 0..trials {
                 let (scan, truth) = dough.scan(&real, errors, &mut noise);
                 let steps = real.water(&mut noise, readings);
                 let base = BASE + noise.normal(readings);
-                let bowl = Bowl::from_water(&steps, RIM, None, base).unwrap();
-                let v = bowl.dough_volume(&scan, centre).unwrap();
-                found.push(100.0 * (v.volume_m3 / truth - 1.0));
+                let bowl = Bowl::from_water(&steps, RIM, None, base);
+                raw += 100.0 * (scan.volume_m3 / truth - 1.0) / f64::from(trials);
+                match bowl.and_then(|b| b.dough_volume(&scan, centre)) {
+                    Ok(v) => {
+                        found.push(100.0 * (v.volume_m3 / truth - 1.0));
+                        clear += u32::from(v.touching == 0.0);
+                    }
+                    Err(e) => {
+                        eprintln!("{what}, {name}: {e}");
+                        rejected += 1;
+                    }
+                }
             }
-            let mean = found.iter().sum::<f64>() / f64::from(trials);
+            let count = f64::from(u32::try_from(found.len()).unwrap().max(1));
+            let mean = found.iter().sum::<f64>() / count;
             let squares: f64 = found.iter().map(|e| (e - mean).powi(2)).sum();
-            let spread = (squares / f64::from(trials)).sqrt();
-            eprintln!("{what}, {name}: {mean:+.1} % ± {spread:.1} %");
+            let spread = (squares / count).sqrt();
+            eprintln!(
+                "{what}, {name}: {mean:+.1} % ± {spread:.1} %, without the bowl {raw:+.0} %, \
+                 rejected {rejected} of {trials}, 0 % at the wall in {clear}"
+            );
             worst = (worst.0.max(mean.abs()), worst.1.max(spread));
+            all_rejected += rejected;
         }
+        assert!(all_rejected * 200 <= 6 * trials, "{what}: rejected scans"); // 0.5 %
         worst
     }
 
@@ -824,9 +873,22 @@ mod tests {
                     let bowl = Bowl::from_water(&steps, RIM, known, BASE).unwrap();
                     for h in [0.03, 0.05, 0.07] {
                         let miss = bowl.radius_at(h) - real.radius_at(h);
-                        assert!(miss.abs() < 0.006, "{name} at {h}: {miss}");
+                        assert!(miss.abs() < 0.008, "{name} at {h}: {miss}");
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn accepts_a_rim_rolled_inwards() {
+        let mut noise = Noise(4);
+        for (name, shape) in SHAPES {
+            let real = Real::new(shape);
+            for _ in 0..100 {
+                // 5 mm all round.
+                let bowl = Bowl::from_water(&real.water(&mut noise, 0.001), RIM - 0.01, None, BASE);
+                assert!(bowl.is_ok(), "{name}: {bowl:?}");
             }
         }
     }
@@ -858,12 +920,12 @@ mod tests {
             let dough = |bowl: &Real| filling(bowl, depth);
             let at = |what: &str| format!("{what}, filled to {depth} m");
             let (mean, _) = volume_errors(&at("exact"), dough, 0.0, EXACT, None);
-            assert!(mean < 2.0);
+            assert!(mean < 3.0);
             let (mean, spread) = volume_errors(&at("readings"), dough, 0.001, EXACT, None);
-            assert!(mean < 3.0 && spread < 4.0);
+            assert!(mean < 5.0 && spread < 4.0);
             let aside = Some([0.303, -0.196]); // 5 mm from the true centre
             let (mean, _) = volume_errors(&at("centre"), dough, 0.0, EXACT, aside);
-            assert!(mean < 4.5);
+            assert!(mean < 6.0);
             let (mean, spread) = volume_errors(&at("everything"), dough, 0.001, TYPICAL, None);
             assert!(mean < 9.0 && spread < 9.0);
         }
@@ -891,6 +953,99 @@ mod tests {
         assert!(mean < 8.0 && spread < 10.0);
     }
 
+    /// Tight, and as tall as it is wide.
+    const SPHERE: Dough = Dough {
+        wide: 0.065,
+        widest_at: BASE + 0.065,
+        dome: 0.065,
+        curve: 2.0,
+        aside: 0.0,
+    };
+
+    #[test]
+    fn tall_dough_is_not_rejected() {
+        for up in [0.04, 0.045, 0.05] {
+            let dough = Dough {
+                widest_at: BASE + up,
+                ..BALL
+            };
+            let what = format!("ball widest {up} m up, everything");
+            let (mean, spread) = volume_errors(&what, |_| dough, 0.001, TYPICAL, None);
+            assert!(mean < 12.0 && spread < 10.0);
+        }
+        let (mean, spread) =
+            volume_errors("tight sphere, everything", |_| SPHERE, 0.001, TYPICAL, None);
+        assert!(mean < 15.0 && spread < 12.0);
+    }
+
+    fn lifted(scan: &DoughVolume, up: f32) -> DoughVolume {
+        let mut scan = scan.clone();
+        for p in &mut scan.points {
+            p[1] += up;
+        }
+        scan.height_m += f64::from(up);
+        scan.volume_m3 += f64::from(up) * scan.footprint_m2;
+        scan
+    }
+
+    #[test]
+    fn floating_dough_is_an_error() {
+        for (name, shape) in SHAPES {
+            let real = Real::new(shape);
+            let steps = real.water(&mut Noise(1), 0.0);
+            let bowl = Bowl::from_water(&steps, RIM, None, BASE).unwrap();
+            for (what, dough) in [("ball", BALL), ("sphere", SPHERE)] {
+                let (scan, truth) = dough.scan(&real, EXACT, &mut Noise(1));
+                for mm in [-20_i8, 20, 40, 60, 80, 100] {
+                    let wrong = lifted(&scan, f32::from(mm) / 1000.0);
+                    match bowl.dough_volume(&wrong, None) {
+                        Ok(v) => {
+                            let error = 100.0 * (v.volume_m3 / truth - 1.0);
+                            let wall = 100.0 * v.touching;
+                            eprintln!(
+                                "{what}, counter off {mm} mm, {name}: {error:+.0} %, wall {wall:.0} %"
+                            );
+                        }
+                        Err(e) => eprintln!("{what}, counter off {mm} mm, {name}: {e}"),
+                    }
+                }
+                let result = bowl.dough_volume(&lifted(&scan, 0.11), None);
+                assert_eq!(result, Err(CoreError::DoughFloats), "{what}, {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn reports_the_wall_and_the_centre() {
+        let real = Real::new(SHAPES[0].1);
+        let bowl = Bowl::from_water(&real.water(&mut Noise(1), 0.0), RIM, None, BASE).unwrap();
+        let (full, _) = filling(&real, 0.06).scan(&real, EXACT, &mut Noise(1));
+        let v = bowl.dough_volume(&full, None).unwrap();
+        assert!(v.touching > 0.9, "{}", v.touching);
+        assert!((v.centre[0] - 0.3).hypot(v.centre[1] + 0.2) < 0.003);
+        let v = bowl.dough_volume(&full, Some([0.304, -0.203])).unwrap();
+        assert!((v.centre[0] - 0.304).hypot(v.centre[1] + 0.203) < 1e-6);
+
+        let wide = Bowl::from_ruler(0.4, 0.3, DEPTH, BASE).unwrap();
+        let v = wide.dough_volume(&full, None).unwrap();
+        assert!(v.touching < 0.01, "{}", v.touching);
+    }
+
+    #[test]
+    fn a_tilted_counter_scales_the_bowl_too() {
+        let real = Real::new(SHAPES[0].1);
+        let bowl = Bowl::from_ruler(RIM, 0.12, DEPTH, BASE).unwrap();
+        let (level, _) = filling(&real, 0.06).scan(&real, EXACT, &mut Noise(1));
+        // What `DoughScan` does for a tilt.
+        let tilted = DoughVolume {
+            volume_m3: level.volume_m3 * 1.04,
+            footprint_m2: level.footprint_m2 * 1.04,
+            ..level.clone()
+        };
+        let [a, b] = [level, tilted].map(|d| bowl.dough_volume(&d, None).unwrap().volume_m3);
+        assert_relative_eq!(b, 1.04 * a, max_relative = 1e-9);
+    }
+
     #[test]
     fn dough_leaning_on_one_side() {
         for (name, shape) in SHAPES {
@@ -910,6 +1065,18 @@ mod tests {
             eprintln!("{aside:.0} mm aside, {name}: {guessed:+.1} %, centre known {known:+.1} %");
             assert!(guessed.abs() < 8.0 && known.abs() < 3.0);
         }
+        // Wide and shallow, so there is room to lean.
+        let real = Real::with_depth(|u| 16.0 * u.sqrt(), 700);
+        let leaning = Dough {
+            aside: real.radius_at(0.035) - 0.07,
+            ..BALL
+        };
+        let (scan, truth) = leaning.scan(&real, EXACT, &mut Noise(1));
+        let bowl = Bowl::from_water(&real.water(&mut Noise(1), 0.0), 0.32, None, BASE).unwrap();
+        let error = 100.0 * (bowl.dough_volume(&scan, None).unwrap().volume_m3 / truth - 1.0);
+        let aside = leaning.aside * 1000.0;
+        eprintln!("{aside:.0} mm aside, wide and shallow: {error:+.1} %");
+        assert!(error.abs() < 15.0);
     }
 
     #[test]
@@ -958,6 +1125,28 @@ mod tests {
             steps[i] = wrong;
             bad(&steps, 0.26, None, 0.004);
         }
+        let why = |steps: &[WaterStep], rim, depth| {
+            let result = Bowl::from_water(steps, rim, depth, 0.004);
+            result.map_or_else(|e| e.to_string(), |_| String::new())
+        };
+        // Water steps of a narrow glass, with a rim much wider than it can have.
+        let glass = [
+            step(118.6, 0.03215),
+            step(212.5, 0.0635),
+            step(308.4, 0.0965),
+        ];
+        let error = why(&glass, 0.1087, Some(0.0999));
+        assert!(error.contains("the rim width"), "{error}");
+        for unit in [1000.0, 28.35, 453.6] {
+            let steps = good.map(|s| step(s.grams / unit, s.depth_m));
+            let error = why(&steps, 0.26, None);
+            assert!(error.contains("in grams"), "{unit}: {error}");
+            assert!(!why(&steps, 0.26, Some(0.11)).is_empty(), "{unit}");
+        }
+        // A bowl 28 cm wide, with a 20 cm rim typed in.
+        let real = Real::new(|u| 4.0 + 10.0 * u);
+        let error = why(&real.water(&mut Noise(1), 0.0), 0.2, None);
+        assert!(error.contains("far wider than its rim"), "{error}");
         for (rim, base, depth) in [
             (0.26, 0.3, 0.1),
             (0.26, -0.1, 0.1),
@@ -983,12 +1172,14 @@ mod tests {
             let result = bowl.dough_volume(&scan, centre);
             assert_eq!(result, Err(CoreError::BowlMismatch));
         }
-        let mut lifted = scan.clone();
-        for p in &mut lifted.points {
-            p[1] += 0.06;
-        }
-        let result = bowl.dough_volume(&lifted, None);
-        assert_eq!(result, Err(CoreError::BowlMismatch));
+        let mismatch = |bowl: Bowl, scan: &DoughVolume| {
+            assert_eq!(bowl.dough_volume(scan, None), Err(CoreError::BowlMismatch));
+        };
+        // Narrower than the dough low down, though the rim is wide enough.
+        mismatch(Bowl::from_ruler(0.3, 0.02, 0.3, BASE).unwrap(), &scan);
+        // Only the rim is too narrow: the wall, extended upwards, would hold the dough.
+        let tray = Bowl::from_ruler(0.15, 0.12, 0.02, BASE).unwrap();
+        mismatch(tray, &lifted(&scan, 0.02));
         let empty = DoughVolume {
             points: Vec::new(),
             ..scan

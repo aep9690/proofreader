@@ -87,7 +87,7 @@ impl From<proofreader_core::CoreError> for MeasureError {
             E::InvalidPose => Self::InvalidPose,
             E::NoCounter => Self::NoCounter,
             E::NoDough => Self::NoDough,
-            E::InvalidBowl(_) | E::BowlMismatch => Self::InvalidBowl {
+            E::InvalidBowl(_) | E::BowlMismatch | E::DoughFloats => Self::InvalidBowl {
                 reason: e.to_string(),
             },
             E::NoScans | E::InvalidTime(_) | E::InvalidTemperature(_) | E::InvalidTarget(_) => {

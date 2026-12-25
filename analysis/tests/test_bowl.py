@@ -81,7 +81,18 @@ def test_from_recording_to_dough_in_a_bowl(
     assert volume_main([str(root)]) == 1
     assert "could not find the counter" in capsys.readouterr().out
     assert volume_main([str(root), "--bowl", str(bowl_file)]) == 0
-    assert "in the bowl: " in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "in the bowl: " in out
+    assert "hint" not in out
+
+    # In a much wider bowl the same dough is nowhere at the wall.
+    wide = tmp_path / "wide.toml"
+    wide.write_text(
+        "rim_width_mm = 400\nbase_width_mm = 300\ndepth_mm = 100\nbase_height_mm = 4\n",
+        encoding="utf-8",
+    )
+    assert volume_main([str(root), "--bowl", str(wide)]) == 0
+    assert "hint: 0%" in capsys.readouterr().out
 
 
 def test_water_and_ruler_files_agree(tmp_path: Path) -> None:

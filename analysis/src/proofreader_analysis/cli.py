@@ -93,6 +93,12 @@ def volume_main(argv: list[str] | None = None) -> int:
                     f"as the air under its edge is hidden), "
                     f"{inside.touching:.0%} of the edge at the wall"
                 )
+                if inside.touching == 0:
+                    print(
+                        "  hint: 0% is normal for freshly shaped dough. If this dough does reach "
+                        "the wall, check the counter and base_height_mm: 2 cm off changes the "
+                        "volume by 10 to 35%"
+                    )
         if args.ply is not None:
             args.ply.mkdir(parents=True, exist_ok=True)
             x, height, z = np.frombuffer(dough.points, dtype="<f4").reshape(-1, 3).T

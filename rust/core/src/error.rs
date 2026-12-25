@@ -63,4 +63,7 @@ pub enum CoreError {
     /// The dough lies outside or below the bowl it should be in.
     #[error("the dough doesn't fit in this bowl")]
     BowlMismatch,
+    /// The dough is too high above the bowl to be resting on it.
+    #[error("the dough seems to float above the bowl: check the counter and base_height_mm")]
+    DoughFloats,
 }
