@@ -389,6 +389,11 @@ A folder `ready-<date>-<time>` holds only `ready.json`, the moment the user judg
 `format_version`, `app_version`, `ready_at` (UTC), `experiment`, `dough_weight_g`, the three temperatures and
 `notes`.
 
+If the app was killed or storage ran out, `frames.csv` and the image files can end anywhere, even in
+the middle of a number or a pixel, and each at a different frame. The loader keeps the frames that are
+complete in all of them, and refuses the recording only if there are none. A last CSV line without
+its line break is not complete.
+
 `meta-start.json` did not need a new version: a finished recording's `meta.json` is the same as before.
 
 Versions 1 to 5 (earlier app builds) lack the later fields and files; the Python loader reads all
