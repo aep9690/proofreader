@@ -337,6 +337,14 @@ def test_ply_cli(tmp_path: Path) -> None:
     assert len(body) == 94 * 12
 
 
+def test_ply_names_a_bad_recording(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = write_recording(tmp_path / "rec", 2)
+    (root / "meta.json").write_text('{"format_version": []}')
+    assert ply_main([str(root), str(tmp_path / "cloud.ply")]) == 1
+    assert capsys.readouterr().out.startswith("rec: ")
+    assert not (tmp_path / "cloud.ply").exists()
+
+
 def test_experiment(tmp_path: Path) -> None:
     root = write_recording(tmp_path / "rec", 2)
     assert load_recording(root).experiment is None

@@ -41,7 +41,11 @@ def ply_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-depth", type=float, default=1.5, help="drop points beyond (m)")
     args = parser.parse_args(argv)
 
-    rec = load_recording(args.recording)
+    try:
+        rec = load_recording(args.recording)
+    except (OSError, ValueError) as e:
+        print(f"{args.recording.name}: {e}")
+        return 1
     points = recording_points(
         rec, every=args.every, min_confidence=args.min_confidence, max_depth_m=args.max_depth
     )
