@@ -130,6 +130,50 @@ Everything between the dough's top and the counter counts as dough, including th
 rounded sides and the base of a bowl. Volumes have not been checked against a known object yet.
 Don't use it on an empty bowl: there is no dough to find.
 
+### Dough outline
+
+`dough_mask` (`rust/core/src/outline.rs`) finds the dough in one photo, from a point on it. A mask
+doesn't prove that there is dough. It is refused if the two sides of its outline hardly differ in
+colour and texture. Measured on the photos of 2026-12-24, and on made-up photos without dough:
+
+| Photos | Masks before | Masks now |
+| --- | --- | --- |
+| Dough, used to choose the limit | 328 of 334 | 328 of 334 |
+| Dough, earlier recordings, not used to choose it | 280 of 281 | 280 of 281 |
+| Smooth tan gradients | 30 of 32 | 0 of 32 |
+| Fine grey noise | 55 of 200 | 1 of 200 |
+| Fine coloured noise | 91 of 200 | 91 of 200 |
+| Coarse noise, grey and coloured | 122 of 400 | 121 of 400 |
+| Soft coloured blobs (four sizes) | 792 of 800 | 792 of 800 |
+| Empty bowl on granite | 31 of 31 | 31 of 31 |
+
+In the seven dough photos without a mask, the starting point is outside the photo. The dough
+recordings have no tap, so some starting points, and their masks, miss the dough.
+
+Size and shape don't separate the rest well enough to use:
+
+- Size: the smallest dough mask is 2.5 % of the photo. A limit of 2 % would refuse 70 of the 91 masks
+  from coloured noise but none from the empty bowl, and also dough seen from further away.
+- Shape: asking for 90 % of the convex hull would refuse all 91, but also 40 of the 608 dough masks
+  (some of them wrong outlines), and only 23 of the 31 from the empty bowl.
+
+So agreement between photos has to decide, as in the volume measurement. A lump of the same colour is
+cut off if the bridge to it is at most about 4 mask pixels wide (1/40 of the photo's longer side); a wider
+one joins it to the dough.
+
+**Still to do: compare phone and desktop.** The smallest way needs no app change:
+
+1. Add `rust/core/examples/outline.rs`: read a file of raw 1280×720 RGB photos and one of starting
+   points, run `dough_mask` 20 times on each, print the median time and write the masks to a file.
+2. Save about 30 photos as raw RGB on the desktop, so that both sides start from the same bytes.
+3. Build it with `cargo ndk -t arm64-v8a build --release --example outline`. `adb push` it and the
+   photos to `/data/local/tmp`, run it with `adb shell`, and `adb pull` the masks.
+4. Run the same example on the desktop and count the mask pixels that differ. A few along the edge
+   are possible: `exp`, `ln`, `cbrt` and `powf` come from each system's own maths library.
+
+This times the algorithm alone. The time inside the app can differ, because Android may run its
+background threads on slower cores.
+
 ### When is it ready?
 
 ```sh
