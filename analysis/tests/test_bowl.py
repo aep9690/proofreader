@@ -1,3 +1,7 @@
+import json
+import re
+import shutil
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -6,7 +10,7 @@ from proofreader_core import Bowl
 from test_dough import COUNTER_Y, View, camera, write_sweep
 
 from proofreader_analysis.bowl import load_bowl
-from proofreader_analysis.cli import volume_main
+from proofreader_analysis.cli import rise_main, volume_main
 from proofreader_analysis.dough import measure_dough
 from proofreader_analysis.recording import load_recording
 
@@ -23,12 +27,17 @@ def water(depth: float) -> float:
     return np.pi * depth / 3 * (BOTTOM_R**2 + BOTTOM_R * r + r**2)
 
 
-DOUGH_R = BOTTOM_R + SLOPE * FILL
-TRUTH = water(FILL) + np.pi * DOUGH_R**2 * DOME / 2
+def filled(fill: float) -> float:
+    """Return the volume of dough filling the bowl this deep, with its dome, m³."""
+    return float(water(fill) + np.pi * (BOTTOM_R + SLOPE * fill) ** 2 * DOME / 2)
 
 
-def in_bowl(angle: float, dough: bool) -> View:
+TRUTH = filled(FILL)
+
+
+def in_bowl(angle: float, dough: bool, fill: float = FILL) -> View:
     """Draw dough in the bowl, by stepping along every ray until something is hit."""
+    dough_r = BOTTOM_R + SLOPE * fill
     eye, quat, ray = camera(angle)
     eye_up = eye[1] - COUNTER_Y
     t = np.full(ray.shape[:2], np.inf)
@@ -39,8 +48,8 @@ def in_bowl(angle: float, dough: bool) -> View:
         inside = BOTTOM_R + SLOPE * (y - BASE)
         wall = (y < BASE + DEPTH) & (r > inside) & (r < inside + 0.003)
         floor = (y < BASE) & (r < BOTTOM_R + 0.003)
-        top = BASE + FILL + DOME * (1 - (r / DOUGH_R) ** 2)
-        filled = dough & (r < inside) & (r < DOUGH_R) & (y < top) & (y > BASE)
+        top = BASE + fill + DOME * (1 - (r / dough_r) ** 2)
+        filled = dough & (r < inside) & (r < dough_r) & (y < top) & (y > BASE)
         hit = (y < 0) | wall | floor | filled
         t = np.where(hit, s, t)
         on_dough = np.where(hit, filled & ~wall, on_dough)
@@ -85,14 +94,79 @@ def test_from_recording_to_dough_in_a_bowl(
     assert "in the bowl: " in out
     assert "hint" not in out
 
-    # In a much wider bowl the same dough is nowhere at the wall.
     wide = tmp_path / "wide.toml"
-    wide.write_text(
-        "rim_width_mm = 400\nbase_width_mm = 300\ndepth_mm = 100\nbase_height_mm = 4\n",
-        encoding="utf-8",
-    )
+    wide.write_text(WIDE, encoding="utf-8")
     assert volume_main([str(root), "--bowl", str(wide)]) == 0
     assert "hint: 0%" in capsys.readouterr().out
+
+
+WIDE = "rim_width_mm = 400\nbase_width_mm = 300\ndepth_mm = 100\nbase_height_mm = 4\n"
+"""A much wider bowl, in which the same dough is nowhere at the wall."""
+
+
+def with_details(root: Path, time: str, scan_type: str | None) -> str:
+    meta = json.loads((root / "meta.json").read_text(encoding="utf-8"))
+    meta |= {"started_at": f"2026-12-24T{time}:00Z", "scan_type": scan_type}
+    (root / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    return str(root)
+
+
+def test_rise_of_dough_in_a_bowl(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    fills = {"start": 0.02, "later": 0.035, "last": 0.05}
+    for name, fill in fills.items():
+        write_sweep(tmp_path / name, draw=partial(in_bowl, fill=fill))
+    for name in ("counter", "untyped"):
+        shutil.copytree(tmp_path / "last", tmp_path / name)
+    recordings = [
+        with_details(tmp_path / "start", "20:00", "start_of_rise"),
+        with_details(tmp_path / "later", "20:40", "rising"),
+        with_details(tmp_path / "last", "21:20", "end_of_rise"),
+        with_details(tmp_path / "counter", "21:30", "other"),
+        with_details(tmp_path / "untyped", "21:40", None),
+    ]
+    bowl_file = str(write_bowl(tmp_path / "bowl.toml"))
+
+    # Without the bowl, the last scan can't be used.
+    assert rise_main(recordings) == 0
+    out = capsys.readouterr().out
+    assert "last: skipped: could not find the counter" in out
+    assert "hidden air" not in out
+
+    assert rise_main([*recordings, "--bowl", bowl_file, "--check"]) == 0
+    out = capsys.readouterr().out
+    for name, fill in fills.items():
+        found = re.search(rf"{name}: +\d+ min  ([\d.]+) L \(([\d.]+) to ([\d.]+)\)", out)
+        assert found is not None
+        volume, low, high = (float(v) / 1000 for v in found.groups())
+        assert volume == pytest.approx(filled(fill), rel=0.08)
+        assert low <= volume <= high
+    assert "counter: skipped: type other, so not taken to be dough in the bowl" in out
+    assert "untyped: skipped: it has no scan type" in out
+    assert "hidden air under the dough makes no difference" in out
+    rise = re.compile(r"rise at 80 min: (\d+)% \(likely (\d+) to (\d+)%\)")
+    truth = 100 * (filled(fills["last"]) / filled(fills["start"]) - 1)
+    [(middle, _, _)] = rise.findall(out)
+    assert int(middle) == pytest.approx(truth, abs=15)
+
+    # Away from the wall, there is hidden air to count.
+    wide = tmp_path / "wide.toml"
+    wide.write_text(WIDE, encoding="utf-8")
+    assert rise_main([*recordings, "--bowl", str(wide)]) == 0
+    out = capsys.readouterr().out
+    assert "counting the hidden air under the dough:\n  rise at 80 min: " in out
+    (middle, low, high), (same, lower, higher) = [[int(v) for v in r] for r in rise.findall(out)]
+    assert same == middle
+    assert lower <= low
+    assert high <= higher
+    assert higher - lower > high - low
+
+
+def test_rise_says_what_is_wrong_with_the_bowl(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing = tmp_path / "missing.toml"
+    assert rise_main([str(tmp_path), "--bowl", str(missing)]) == 1
+    assert capsys.readouterr().out.startswith(f"{missing}: ")
 
 
 def test_water_and_ruler_files_agree(tmp_path: Path) -> None:

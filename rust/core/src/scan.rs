@@ -34,7 +34,7 @@ const REACH_M: f32 = 0.28;
 const COUNTER_MARGIN_M: f32 = 0.01;
 /// If the dough's lowest points (5th percentile) are higher than this, the plane isn't what it
 /// stands on.
-const MAX_GAP_M: f32 = 0.05;
+pub(crate) const MAX_GAP_M: f32 = 0.05;
 /// The counter's normal must be this close to vertical (cosine of 16 degrees).
 const MIN_LEVEL: f32 = 0.96;
 const RANSAC_ROUNDS: usize = 300;

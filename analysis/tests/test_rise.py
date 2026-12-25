@@ -145,7 +145,7 @@ def run(
     ]
     volumes = {f.name: v / 1000 for f, v in zip(folders, litres, strict=True)}
 
-    def measure(rec: Recording) -> SimpleNamespace:
+    def measure(rec: Recording, _bowl: None) -> SimpleNamespace:
         return SimpleNamespace(volume_m3=volumes[rec.path.name])
 
     monkeypatch.setattr(cli, "measure_dough", measure)

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import math
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -22,6 +23,8 @@ from proofreader_analysis.rise import Bake, load_ready, started
 
 if TYPE_CHECKING:
     from datetime import datetime
+
+    from proofreader_core import Bowl
 
     from proofreader_analysis.recording import Recording
 
@@ -132,28 +135,26 @@ def rise_main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="also hide the last recording and forecast when its volume is reached",
     )
+    parser.add_argument(
+        "--bowl",
+        type=Path,
+        help="file with the bowl's sizes, as for proofreader-volume; "
+        "start, rising and done scans must then all be in that bowl",
+    )
     args = parser.parse_args(argv)
 
+    try:
+        bowl = None if args.bowl is None else load_bowl(args.bowl)
+    except (OSError, ValueError) as e:
+        print(f"{args.bowl}: {e}")
+        return 1
     target = args.target / 100
     recs, marks = _load_bake(args.recordings)
-    bake: Bake | None = None
-    for rec in recs:
-        if rec.scan_type in {"empty_bowl", "other"}:
-            print(f"{rec.path.name}: skipped: type {rec.scan_type}")
-            continue
-        try:
-            volume = measure_dough(rec).volume_m3
-        except ValueError as e:
-            print(f"{rec.path.name}: skipped: {e}")
-            continue
-        bake = bake or Bake.starting_with(rec)
-        try:
-            hours = bake.add(rec, volume)
-            bake.estimate(target, hours)  # names the recording with an impossible value
-        except ValueError as e:
-            print(f"{rec.path.name}: {e}")
-            return 1
-        print(f"{rec.path.name}: {hours * 60:4.0f} min  {volume * 1000:.2f} L")
+    try:
+        bake, ranges = _measure_bake(recs, bowl, target)
+    except ValueError as e:
+        print(e)
+        return 1
     if bake is None:
         print("no recording could be measured")
         return 1
@@ -174,12 +175,90 @@ def rise_main(argv: list[str] | None = None) -> int:
     est = bake.estimate(target, now)
     print(f"\nrise at {now * 60:.0f} min: {_rise(est.rise)}")
     print(f"target {args.target:g}%: {_when(est.target_time_h)}")
+    if ranges:
+        rise, target_time = _with_hidden_air(bake, ranges, target)
+        if (_rise(rise), _when(target_time)) == (_rise(est.rise), _when(est.target_time_h)):
+            print("hidden air under the dough makes no difference")
+        else:
+            print("counting the hidden air under the dough:")
+            print(f"  rise at {now * 60:.0f} min: {_rise(rise)}")
+            print(f"  target {args.target:g}%: {_when(target_time)}")
     print(f"chance of ever reaching it: {est.target_chance:.0%}")
     for hours in judged:
         print(f"judged ready at {hours * 60:.0f} min: {_rise(bake.estimate(target, hours).rise)}")
     if args.check:
         _check(bake)
     return 0
+
+
+def _measure_bake(
+    recs: list[Recording], bowl: Bowl | None, target: float
+) -> tuple[Bake | None, list[tuple[float, float]]]:
+    """Measure the recordings that can be used, and print each result.
+
+    With a bowl, also return the least and most volume of each, as the air under it is hidden.
+    Raises ValueError, naming the recording, if one has an impossible value.
+    """
+    bake: Bake | None = None
+    ranges: list[tuple[float, float]] = []
+    for rec in recs:
+        name = rec.path.name
+        if rec.scan_type in {"empty_bowl", "other"}:
+            where = "" if bowl is None else ", so not taken to be dough in the bowl"
+            print(f"{name}: skipped: type {rec.scan_type}{where}")
+            continue
+        if bowl is not None and rec.scan_type is None:
+            print(f"{name}: skipped: it has no scan type, so it may not be in the bowl")
+            continue
+        note = ""
+        try:
+            dough = measure_dough(rec, bowl)
+            volume = dough.volume_m3
+            if bowl is not None:
+                inside = bowl.dough_volume(dough)
+                volume, (low, high) = inside.volume_m3, inside.range_m3
+                if low <= 0:
+                    print(f"{name}: skipped: nearly all of it could be hidden air")
+                    continue
+                ranges.append((low, high))
+                note = (
+                    f" ({low * 1000:.2f} to {high * 1000:.2f}), "
+                    f"{inside.touching:.0%} of the edge at the wall"
+                )
+        except ValueError as e:
+            print(f"{name}: skipped: {e}")
+            continue
+        bake = bake or Bake.starting_with(rec)
+        try:
+            hours = bake.add(rec, volume)
+            bake.estimate(target, hours)  # names the recording with an impossible value
+        except ValueError as e:
+            msg = f"{name}: {e}"
+            raise ValueError(msg) from e
+        print(f"{name}: {hours * 60:4.0f} min  {volume * 1000:.2f} L{note}")
+    return bake, ranges
+
+
+def _with_hidden_air(
+    bake: Bake, ranges: list[tuple[float, float]], target: float
+) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """Return the rise now and the target's time, with likely ranges wide enough for hidden air.
+
+    What is wrong about the hidden side of one scan is mostly wrong in all, so the ranges also
+    cover the estimates from the least volume of every scan, and from the most.
+    """
+    hours = [h for h, _ in bake.volumes]
+    likely = bake.estimate(target, hours[-1])
+    ends = [
+        replace(bake, volumes=list(zip(hours, volumes, strict=True))).estimate(target, hours[-1])
+        for volumes in zip(*ranges, strict=True)
+    ]
+
+    def widen(what: str) -> tuple[float, float, float]:
+        all_three = [getattr(e, what) for e in (likely, *ends)]
+        return min(e[0] for e in all_three), all_three[0][1], max(e[2] for e in all_three)
+
+    return widen("rise"), widen("target_time_h")
 
 
 def _load_bake(folders: list[Path]) -> tuple[list[Recording], list[tuple[str, dict[str, Any]]]]:
