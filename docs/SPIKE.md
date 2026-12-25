@@ -45,7 +45,8 @@ normally stops and saves the recording, so this can't be tested on the phone alo
    image. A ring stays on that spot; if it drifts off, tracking went wrong and the sweep should be
    redone. Weight, temperature and notes are optional and can be edited until you tap Stop.
 5. **Tap Record**, then walk the phone slowly once around the box at about 45° above the table,
-   keeping the box in view: about 30 seconds. **Tap Stop.**
+   keeping the box in view: about 30 seconds. You can hold the phone sideways for a better angle; the
+   screen stays upright. **Tap Stop.**
 6. Repeat a few times: different distances, speeds, and with and without the placemat.
 
 What to watch while recording: large untinted holes on the box (no depth), the status line
@@ -56,11 +57,14 @@ dropping to *Not tracking*, and *dropped* frames (the phone could not save fast 
 There are no settings to choose: the app always records raw depth with autofocus, a 1280×720
 camera image and a 1280×720 GPU texture (if the phone lacks that, ARCore's default; `meta.json`
 says which ran). This comes from 11 recordings of the same unkneaded dough ball (2026-12-24, glass
-bowl, one recording per setup, so small differences are not significant):
+bowl, one or two recordings per setup, so small differences are not significant):
 
 - Every camera configuration used the same physical camera, without stereo or a depth sensor.
-- 1280×720 for both had the most high-confidence depth (44 % of the image centre at 25–30 cm).
-- A 640×480 texture nearly removed high-confidence depth (7–8 % at the same distance).
+- 1280×720 for both had the most high-confidence depth: 43 %. This is the share of pixels with a
+  confidence of at least 64 in the middle third of the image (in both directions), over the frames
+  whose median distance there was 25–30 cm.
+- A 640×480 texture had 9–26 % in its three recordings, and the other setups 11–42 %. This is weak
+  evidence: two recordings of one setup gave 21 and 42 %.
 - ARCore's smoothed depth gave volumes 5–39 % below raw depth from the same recordings.
 - Fixed focus was not tested; it is sharp only far away, and dough is scanned at 25–40 cm.
 
@@ -98,8 +102,8 @@ app). With the phone connected over USB or wireless debugging:
 adb pull /sdcard/Download/Proofreader ~/   # creates or updates ~/Proofreader/
 ```
 
-A recording is about 45 kB per depth frame (160×90 on the Pixel 11 Pro) plus a ~50 kB camera
-snapshot each second: roughly 0.4 MB per second of recording.
+A recording is about 45 kB per depth frame (160×90 on the Pixel 11 Pro) plus a ~170 kB
+camera snapshot each second: roughly 0.5 MB per second of recording.
 
 ## Looking at a recording
 
@@ -120,11 +124,14 @@ uv run proofreader-volume ~/Proofreader/rec-* --ply clouds
 
 This finds the dough in each recording and prints its volume, height, and the volume from each half
 of the sweep. If the halves differ much, don't trust the scan. (Each half
-is measured on its own, apart from the photos. A sweep that didn't go all the way round can still
-agree, so agreement isn't proof.) `--ply` also saves the dough's points.
-How it works (`rust/core/src/scan.rs`): fit a plane to the counter near the dough and drop what is
-close to it; raise or lower each depth image by a few millimetres to match the others; keep points inside the dough's outline in at least 60 % of the photos that show them;
-keep the connected cluster at the dough; then add up the median height in 5 mm squares.
+is measured on its own, apart from the photos and the starting point. A sweep that
+didn't go all the way round can still agree, so agreement isn't proof.) `--ply` also saves the
+dough's points.
+How it works (`rust/core/src/scan.rs`): fit a plane to the counter near the dough; raise or lower
+each depth image by a few millimetres to match the others, which needs the counter's points too; fit
+the plane again and drop what is close to it; keep points inside the dough's outline in at least
+60 % of the photos that show them; keep the connected cluster at the dough; then add up the
+median height in 5 mm squares.
 
 Everything between the dough's top and the counter counts as dough, including the gap under its
 rounded sides and the base of a bowl. Volumes have not been checked against a known object yet.
@@ -207,8 +214,11 @@ The app writes this in `app/.../recording/RecordingFormat.kt`; the Python reader
   first recordings: the table comes out level (normal along world +y).
 - The depth image has the shape and field of view of the GPU camera texture: 160×90 for a 16:9
   texture, 160×120 for 4:3. So we scale the **texture** intrinsics to the depth size. Scaling the
-  CPU image's (as before 2026-12-24) is wrong when the image is 16:9 and the texture 4:3: in
-  `rec-20261224-141627` it tilted the level counter by 12° instead of 1°. Version 1 recordings
+  CPU image's (as before 2026-12-24) is wrong when the image is 16:9 and the texture 4:3. To check,
+  we projected each depth image into the one 10 frames later and compared the depths. The median
+  difference fell from 7.0 to 1.1 mm in `rec-20261224-141627` and from 9.2 to 1.9 mm in
+  `rec-20261224-141703` (all pixels with a confidence of at least 1, in the longest part without a
+  tracking jump). Version 1 recordings
   have no texture intrinsics; for their 640×480 image, the centre crop in `Intrinsics::scaled`
   gives the same result.
 - The depth overlay uses the camera texture's coordinates; if the tint looks shifted or rotated
