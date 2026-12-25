@@ -5,8 +5,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.io.OutputStream
@@ -67,7 +67,8 @@ class RecoveryTest {
             }
             started.await()
             val recording = launch(start = CoroutineStart.UNDISPATCHED) { recovery.end() }
-            assertFalse(recording.isCompleted)
-            finish.countDown()
+            val waited = !recording.isCompleted
+            finish.countDown() // before the check, or a failure would hang
+            assertTrue(waited)
         }
 }
