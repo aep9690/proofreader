@@ -9,7 +9,8 @@ use crate::CoreError;
 
 /// Rates are quoted at this dough temperature, which is also assumed if nothing was measured.
 pub(crate) const REFERENCE_C: f64 = 25.0;
-/// Unverified for dough: a common value for fermentation, to be learned from bakes.
+/// Yeast growing in liquid: 2.0–2.2 from 25 to 35 °C; yeast in sugar water: 2.4. Not measured in
+/// dough; to be learned from bakes. Sources: `docs/RISE_RESEARCH.md`.
 const Q10: f64 = 2.0;
 /// Yeast gets no faster above this.
 const FASTEST_C: f64 = 38.0;

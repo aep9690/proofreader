@@ -1,8 +1,9 @@
 # Proofreader
 
-An Android app to estimate when bread is finished rising. Scan the dough with the phone's depth
-camera; the app measures percent rise against the first scan, fits a growth model and alerts you
-at your target rise. Personal project, sideloaded onto a Pixel; not on the Play Store.
+An Android app that tells you when bread dough is done rising. You scan the dough with the phone's
+depth camera, and the app measures percent rise against the start, fits a growth model and alerts
+you when the dough should be ready. It learns what "ready" means from your own bakes.
+Personal project, sideloaded onto a Pixel; not on the Play Store.
 
 | Path | What it is |
 | --- | --- |
