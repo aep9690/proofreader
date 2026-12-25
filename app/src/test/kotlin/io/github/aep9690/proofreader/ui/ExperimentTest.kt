@@ -150,6 +150,17 @@ class ExperimentTest {
     }
 
     @Test
+    fun nothingToTypeAgainIfStopClearedNothing() {
+        val step = Experiment.FULL_RISE.steps[2]
+        val stoppedAtOnce = good.copy(details = ScanDetails(ScanType.RISING), seconds = 0, frames = 0)
+        assertEquals(
+            "only 0 s; record at least 25 s",
+            Progress().after(stoppedAtOnce.copy(cleared = false), step).problem,
+        )
+        assertEquals("only 0 s; record at least 25 s. $RETYPE", Progress().after(stoppedAtOnce, step).problem)
+    }
+
+    @Test
     fun aTickByHandShowsThePhonesCount() {
         val check = checkNotNull(Experiment.FULL_RISE.steps[2].check)
         val line = checkedBy(check, Progress(passes = 1, byHand = true), ticked = true)

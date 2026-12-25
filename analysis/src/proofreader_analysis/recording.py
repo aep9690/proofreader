@@ -122,7 +122,7 @@ class Recording:
 
     @property
     def experiment(self) -> str | None:
-        """Id of the experiment on the app's To do tab this belongs to (v6), if any."""
+        """Id of the experiment on the app's To do screen this belongs to (v6), if any."""
         value = self.meta.get("experiment")
         return None if value is None else str(value)
 

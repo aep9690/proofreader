@@ -61,7 +61,7 @@ internal fun BackHeader(
 @Composable
 internal fun ListRow(
     title: String,
-    status: String,
+    status: String?,
     modifier: Modifier = Modifier,
     detail: String? = null,
     highlight: Boolean = false,
@@ -81,7 +81,9 @@ internal fun ListRow(
             BasicText(title, style = Style.body)
             detail?.let { BasicText(it, style = Style.small) }
         }
-        BasicText(status, style = Style.body.copy(color = if (highlight) Accent else Secondary), maxLines = 1)
+        status?.let {
+            BasicText(it, style = Style.body.copy(color = if (highlight) Accent else Secondary), maxLines = 1)
+        }
         if (onOpen != null) OpenChevron()
     }
 }

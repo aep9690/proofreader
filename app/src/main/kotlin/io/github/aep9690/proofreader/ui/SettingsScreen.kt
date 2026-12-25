@@ -18,11 +18,13 @@ internal fun SettingsScreen(
     Cover("Settings", onBack, modifier) {
         val done = Experiment.entries.count { todo.ticked(it) == it.steps.size }
         ListRow("To do", "$done of ${Experiment.entries.size} done", Modifier.padding(top = 12.dp), onOpen = onTodo)
-        val app = "app ${BuildConfig.VERSION_NAME}"
-        when (core) {
-            CoreStatus.Loading -> ListRow("Version", "core loading… · $app")
-            is CoreStatus.Ready -> ListRow("Version", "core ${core.version} · $app")
-            is CoreStatus.Failed -> ListRow("Version", app, detail = "Core failed: ${core.message}")
-        }
+        val coreVersion =
+            when (core) {
+                CoreStatus.Loading -> "core loading…"
+                is CoreStatus.Ready -> "core ${core.version}"
+                is CoreStatus.Failed -> "core failed: ${core.message}"
+            }
+        // As detail, because that wraps when the font is large.
+        ListRow("Version", status = null, detail = "app ${BuildConfig.VERSION_NAME} · $coreVersion")
     }
 }

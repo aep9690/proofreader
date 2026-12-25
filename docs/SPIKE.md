@@ -20,7 +20,7 @@ Where it can tell reliably, the phone ticks a step itself (`ui/Check.kt`): for e
 recording that was long enough, never went more than 5 seconds without depth, had the dough marked
 in at least half of its frames (an empty bowl needs no mark), and has the weight or temperatures
 the step asks for. If a recording doesn't count, the step says why. If its scan type or notes fit
-no step at all, the test says that above its steps.
+no step at all, the test says that at the current step. A test opens at the step in progress.
 
 Tap a step to tick it whatever the phone found; tap again to go back to the phone's count. Tapping
 a step the phone ticked starts that step over. *Start over* clears the whole test and needs a

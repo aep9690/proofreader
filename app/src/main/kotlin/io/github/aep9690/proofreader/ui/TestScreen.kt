@@ -18,9 +18,13 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -78,25 +82,36 @@ private fun Instructions(
         Section("Requirements")
         experiment.requirements.forEach { BasicText(it, Modifier.padding(bottom = 4.dp), style = Style.body) }
         Section("Instructions · ${todo.ticked(experiment)} of ${experiment.steps.size}")
+        // Kept when Android recreates the activity, but not when the screen is left.
+        var scrolled by rememberSaveable { mutableStateOf(false) }
         // Not before the ticks are known: they decide where to scroll.
-        if (todo.loaded) Steps(todo, experiment, scroll)
+        if (todo.loaded) {
+            Steps(todo, experiment, scroll, scrolled, onScroll = { scrolled = true })
+        } else {
+            // In a new process: without the steps, the page was too short to keep its position.
+            SideEffect { scrolled = false }
+        }
     }
 }
 
-/** The steps. When they appear, [scroll] jumps to the current one, and then leaves the user in peace. */
+/** The steps. Unless already [scrolled], [scroll] jumps to the current one, and then leaves the user in peace. */
 @Composable
 private fun Steps(
     todo: TodoState,
     experiment: Experiment,
     scroll: ScrollState,
+    scrolled: Boolean,
+    onScroll: () -> Unit,
 ) {
     val progress = todo.progress(experiment)
     val unmatched = todo.unmatched == experiment
     val current = currentStep(experiment.steps, progress) ?: 0.takeIf { unmatched }
     val tops = remember { mutableStateMapOf<Int, Int>() }
+    val done by rememberUpdatedState(onScroll)
     LaunchedEffect(Unit) {
         // The position is known only after the first layout.
-        if (current != null) scroll.scrollTo(snapshotFlow { tops[current] }.filterNotNull().first())
+        if (current != null && !scrolled) scroll.scrollTo(snapshotFlow { tops[current] }.filterNotNull().first())
+        done()
     }
     experiment.steps.zip(progress).forEachIndexed { i, (step, p) ->
         Column(Modifier.onPlaced { tops[i] = it.positionInParent().y.roundToInt() }) {

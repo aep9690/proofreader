@@ -17,6 +17,8 @@ internal sealed interface TestEvent {
         /** Longest time without a saved frame, from start to stop. */
         val longestGapS: Double,
         val saved: Boolean = true,
+        /** Stop cleared the notes and temperatures. */
+        val cleared: Boolean = true,
     ) : TestEvent
 
     /** The moment the dough was ready was saved. */
@@ -79,10 +81,7 @@ internal fun scan(
         val typed = notes.isNotEmpty() || missing(ScanDetails(event.details.type), passes) != null
         when {
             reason == null -> Verdict.Pass
-
-            // After a storage error, what was typed usually stays on screen.
-            typed && event.saved -> Verdict.Fail("$reason. $RETYPE")
-
+            typed && event.cleared -> Verdict.Fail("$reason. $RETYPE")
             else -> Verdict.Fail(reason)
         }
     }

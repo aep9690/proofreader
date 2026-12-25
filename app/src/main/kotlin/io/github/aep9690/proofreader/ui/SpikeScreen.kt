@@ -333,7 +333,7 @@ private class Capture(
                 } else {
                     // Stopped while the files were being created: close them straight away.
                     val final = form.details(form.scanType ?: type)
-                    appScope.launch { finish(writer, final, ArStatus()) }
+                    appScope.launch { finish(writer, final, ArStatus(), cleared = false) }
                 }
             }
         }
@@ -355,9 +355,10 @@ private class Capture(
         renderer.dough.clear()
         val final = form.scanType?.let(form::details) ?: writer.startDetails
         // After a storage error they were not saved, so they stay on screen.
-        if (writer.error == null) form.clearMomentary()
+        val cleared = writer.error == null
+        if (cleared) form.clearMomentary()
         // App scope: the files are closed even if this screen is gone by then.
-        appScope.launch { finish(writer, final, last) }
+        appScope.launch { finish(writer, final, last, cleared) }
     }
 
     fun delete(r: RecordingSummary) {
@@ -371,6 +372,7 @@ private class Capture(
         writer: RecordingWriter,
         details: ScanDetails,
         last: ArStatus,
+        cleared: Boolean,
     ) {
         writer.finish(details)
         withContext(Dispatchers.Main) {
@@ -384,6 +386,7 @@ private class Capture(
                     markedFrames = writer.coverage.markedFrames,
                     longestGapS = writer.coverage.longestGapS,
                     saved = writer.error == null,
+                    cleared = cleared,
                 ),
             )
             writer.error?.let { storageProblem = "Recording may be incomplete: ${it.message}" }
