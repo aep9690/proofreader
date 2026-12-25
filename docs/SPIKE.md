@@ -138,6 +138,63 @@ Everything between the dough's top and the counter counts as dough, including th
 rounded sides and the base of a bowl. Volumes have not been checked against a known object yet.
 Don't use it on an empty bowl: there is no dough to find.
 
+### Dough outline
+
+`dough_mask` (`rust/core/src/outline.rs`) finds the dough in one photo, from a point on it. A mask
+doesn't prove that there is dough. It is refused if the two sides of its outline hardly differ in
+colour and texture. Masks from the photos of 2026-12-24 and from made-up photos without dough:
+
+| Photos | Without this check | With it |
+| --- | --- | --- |
+| Dough, recordings from 15:06 on (used to choose the limit) | 327 of 334 | 327 of 334 |
+| Dough, earlier recordings | 280 of 281 | 280 of 281 |
+| Empty bowl on granite | 31 of 31 | 31 of 31 |
+| Smooth tan gradients | 30 of 32 | 0 of 32 |
+| Grey noise, 640×360 | 55 of 200 | 1 of 200 |
+| Grey noise, 160×90 | 90 of 200 | 89 of 200 |
+| Coloured noise, 640×360 | 91 of 200 | 91 of 200 |
+
+The noise has independent, uniform values from 0 to 255 in each pixel (and channel, if coloured), from
+NumPy's `default_rng` with seeds 0 to 199. Shrinking to the mask's 160×90 averages much of it away, so
+grey noise is only refused if it is finer than a mask pixel. The gradients (640×360) go across, down,
+diagonally or outwards, both ways, from RGB (225, 190, 140) to 30, 50, 70 or 85 % of it.
+
+These recordings have no tap, so some starting points miss the dough. Of the 8 dough photos without a
+mask, 7 have it outside the photo and one on the bowl's glass.
+
+What the check can't do:
+
+- Catch an empty bowl: its edges score from 3.7, and an outline mostly on dough can score 6.9. The
+  limit is 2.
+- Keep every correct outline: it can refuse dough that differs from its background only in brightness,
+  by less than about 8 L\* with a sharp edge, or 12 to 15 L\* with one blurred over 1.5 mask pixels.
+
+Size and shape don't separate the rest either. Asking for 2 % of the photo refuses no empty bowl, and
+would refuse dough seen from further away. Asking for 90 % of the convex hull refuses 21 of the 31
+empty-bowl masks, but also 44 of the 607 dough masks (some of them wrong outlines). So agreement
+between photos has to decide, as in the volume measurement.
+
+A lump of the same colour is cut off if the bridge to it is at most about 4 mask pixels wide (1/40 of
+the photo's longer side); a wider one joins it to the dough.
+
+**Still to do: compare phone and desktop.** The smallest way needs no app change:
+
+1. Add `rust/core/examples/outline.rs`: read a file of raw 1280×720 RGB photos and one of starting
+   points, run `dough_mask` 20 times on each, print the median time and write the masks to a file.
+   Clippy warns about `println!` here and CI treats warnings as errors, so allow
+   `clippy::print_stdout` in that file.
+2. Save about 30 photos as raw RGB on the desktop, so that both sides start from the same bytes. Pick
+   the starting points by hand, really on the dough.
+3. Build it with `cargo ndk -t arm64-v8a build --release --example outline`. `adb push` it and the
+   photos to `/data/local/tmp`, run it with `adb shell`, and `adb pull` the masks.
+4. Run the same example on the desktop and count separately: photos where only one side gives a mask,
+   photos where the masks differ by more than their edges, and differing edge pixels in the others.
+   A few edge pixels are possible, because `exp`, `ln`, `cbrt` and `powf` come from each system's own
+   maths library. The first two need a closer look.
+
+This times the algorithm alone. The time inside the app can differ, because Android may run its
+background threads on slower cores.
+
 ### When is it ready?
 
 ```sh
