@@ -146,9 +146,9 @@ class Recording:
 def load_recording(path: str | Path) -> Recording:
     """Load a recording folder.
 
-    Tolerates a recording cut short (app killed mid-write): only frames present in
-    all three files are kept, and a half-written last CSV line is ignored. Raises
-    ``ValueError`` if no frame was saved at all.
+    Tolerates files cut short at any byte (app killed mid-write): only frames complete in
+    all files are kept, and a half-written last CSV line is ignored. Raises
+    ``ValueError`` if no complete frame is left.
     """
     root = Path(path).expanduser()
     meta = _load_meta(root)
@@ -156,12 +156,14 @@ def load_recording(path: str | Path) -> Recording:
         msg = "the metadata is not a JSON object"
         raise ValueError(msg)
     version = meta.get("format_version")
+    if version is None:
+        msg = "meta.json has no format version"
+        raise ValueError(msg)
+    if type(version) is not int:  # not isinstance: true is an int in Python
+        msg = f"the format version in meta.json is not a whole number: {version!r}"
+        raise ValueError(msg)
     if version not in _COLUMNS:
-        msg = (
-            "meta.json has no format version"
-            if version is None
-            else f"unsupported recording format {version!r} (expected 1 to {FORMAT_VERSION})"
-        )
+        msg = f"unsupported recording format {version} (expected 1 to {FORMAT_VERSION})"
         raise ValueError(msg)
     width, height = meta.get("depth_width"), meta.get("depth_height")
     if not (isinstance(width, int) and isinstance(height, int) and min(width, height) > 0):
@@ -182,22 +184,30 @@ def load_recording(path: str | Path) -> Recording:
         if name in frames.dtype.names:
             frames = _float_column(frames, name)
 
-    pixels = width * height
-    depth = np.memmap(root / "depth.u16", dtype="<u2", mode="r")
-    conf = np.memmap(root / "confidence.u8", dtype=np.uint8, mode="r")
+    depth = _map_frames(root / "depth.u16", "<u2", height, width)
+    conf = _map_frames(root / "confidence.u8", "u1", height, width)
     smooth_file = root / "depth_smooth.u16"
-    smooth = np.memmap(smooth_file, dtype="<u2", mode="r") if smooth_file.exists() else None
-    n = min(len(frames), depth.size // pixels, conf.size // pixels)
+    smooth = _map_frames(smooth_file, "<u2", height, width) if smooth_file.exists() else None
+    n = min(len(frames), len(depth), len(conf))
     if smooth is not None:
-        n = min(n, smooth.size // pixels)
+        n = min(n, len(smooth))
     return Recording(
         path=root,
         meta=meta,
         frames=frames[:n],
-        depth_mm=depth[: n * pixels].reshape(n, height, width),
-        confidence=conf[: n * pixels].reshape(n, height, width),
-        smooth_mm=None if smooth is None else smooth[: n * pixels].reshape(n, height, width),
+        depth_mm=depth[:n],
+        confidence=conf[:n],
+        smooth_mm=None if smooth is None else smooth[:n],
     )
+
+
+def _map_frames(file: Path, dtype: str, height: int, width: int) -> npt.NDArray[Any]:
+    """Memory-map the complete images in ``file``; a cut one at the end is left out."""
+    n = file.stat().st_size // (np.dtype(dtype).itemsize * height * width)
+    if n == 0:
+        msg = f"no complete frame in {file}"
+        raise ValueError(msg)
+    return np.memmap(file, dtype=dtype, mode="r", shape=(n, height, width))
 
 
 def _load_meta(root: Path) -> Any:  # noqa: ANN401 - whatever the JSON holds
