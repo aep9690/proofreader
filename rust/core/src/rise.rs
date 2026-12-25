@@ -258,6 +258,34 @@ mod tests {
     }
 
     #[test]
+    fn follows_the_rise_after_the_first_scan() {
+        let scans = scans(&[0.0, 0.3, 0.6, 0.9, 1.2, 1.5, 1.8], &[]);
+        for time_h in [0.5, 1.0, 1.8, 2.3] {
+            let truth = TRUTH.rise(time_h);
+            let rise = estimate_rise(&scans, &Temperatures::default(), 1.0, time_h)
+                .unwrap()
+                .rise;
+            assert_relative_eq!(rise.middle, truth, max_relative = 0.1);
+            assert!(rise.low < truth && truth < rise.high, "{truth} {rise:?}");
+        }
+    }
+
+    #[test]
+    fn warm_dough_rises_further_in_the_same_time() {
+        let rise = |celsius, time_h| {
+            let reading = |time_h| Reading { time_h, celsius };
+            let t = Temperatures {
+                dough: vec![reading(0.0), reading(4.0)],
+                ..Default::default()
+            };
+            let e = estimate_rise(&scans(&[0.0], &[]), &t, 1.0, time_h);
+            e.unwrap().rise.middle
+        };
+        assert_relative_eq!(rise(35.0, 1.0), rise(25.0, 2.0), max_relative = 1e-6);
+        assert!(rise(35.0, 1.0) > 1.5 * rise(25.0, 1.0));
+    }
+
+    #[test]
     fn more_scans_narrow_the_range() {
         let width = |times: &[f64]| {
             // A modest target: nearly every curve gets there, so the range has an end.
@@ -336,5 +364,168 @@ mod tests {
             .collect();
         let e = estimate(&scans, 1.0);
         assert!(e.rise.middle.is_finite() && e.final_rise.high.is_finite());
+    }
+
+    /// Repeatable random numbers (splitmix64), here as standard normal values.
+    struct Random(u64);
+
+    impl Random {
+        #[allow(clippy::cast_precision_loss)]
+        fn uniform(&mut self) -> f64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            ((z ^ (z >> 31)) >> 11) as f64 / (1_u64 << 53) as f64
+        }
+
+        fn normal(&mut self) -> f64 {
+            let radius = (-2.0 * (1.0 - self.uniform()).ln()).sqrt();
+            radius * (std::f64::consts::TAU * self.uniform()).cos()
+        }
+    }
+
+    /// Which doughs to simulate.
+    #[derive(Debug, Clone, Copy)]
+    enum Doughs {
+        Any,
+        /// Rate one spread below typical, delay one above.
+        Slow,
+        /// The same with two spreads.
+        VerySlow,
+        /// Rate one spread above typical, delay one below.
+        Fast,
+    }
+
+    /// What the estimate can't know.
+    #[derive(Debug, Clone, Copy)]
+    struct Truth {
+        /// The scan after the last one used.
+        next: RiseScan,
+        /// True rise at that time.
+        rise: f64,
+        /// When the dough has doubled; infinite if never.
+        doubled_h: f64,
+    }
+
+    /// Written out, not `SCAN_ERROR`, so that a wrong one there fails the test.
+    const SIMULATED_ERROR: f64 = 0.08;
+    const HOURS_BETWEEN_SCANS: f64 = 0.5;
+
+    /// The noisy scans of a random dough, the truth, and the estimate from those scans of when it
+    /// doubles and of its rise at the next scan.
+    fn simulate(seed: u64, scans: u32, doughs: Doughs) -> (Vec<RiseScan>, Truth, RiseEstimate) {
+        let mut random = Random(seed << 32);
+        let (a, b, c) = (random.normal(), random.normal(), random.normal());
+        let (rate, delay) = match doughs {
+            Doughs::Any => (b, c),
+            Doughs::Slow => (-1.0, 1.0),
+            Doughs::VerySlow => (-2.0, 2.0),
+            Doughs::Fast => (1.0, -1.0),
+        };
+        let dough = Curve {
+            size: FINAL_RISE.0 * (FINAL_RISE.1 * a).exp(),
+            rate: RATE_PER_H.0 * (RATE_PER_H.1 * rate).exp(),
+            delay: DELAY_H.0 + DELAY_H.1 * delay,
+        };
+        let scan = |i| {
+            let time_h = f64::from(i) * HOURS_BETWEEN_SCANS;
+            let error = (SIMULATED_ERROR * random.normal()).exp();
+            let volume_m3 = 1e-3 * (1.0 + dough.rise(time_h)) * error;
+            RiseScan { time_h, volume_m3 }
+        };
+        let mut measured: Vec<RiseScan> = (0..=scans).map(scan).collect();
+        let next = measured.pop().unwrap();
+        let truth = Truth {
+            next,
+            rise: dough.rise(next.time_h),
+            doubled_h: dough.reaches(1.0).unwrap_or(f64::INFINITY),
+        };
+        let e = estimate_rise(&measured, &Temperatures::default(), 1.0, next.time_h).unwrap();
+        (measured, truth, e)
+    }
+
+    fn in_parallel<T: Send>(seeds: &[u64], run: impl Fn(u64) -> T + Sync) -> Vec<T> {
+        let threads = std::thread::available_parallelism().map_or(1, usize::from);
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = seeds
+                .chunks(seeds.len().div_ceil(threads))
+                .map(|chunk| scope.spawn(|| chunk.iter().map(|&s| run(s)).collect::<Vec<_>>()))
+                .collect();
+            let results = workers.into_iter().flat_map(|w| w.join().unwrap());
+            results.collect()
+        })
+    }
+
+    fn holds(truth: f64, range: Likely) -> bool {
+        range.low <= truth && truth <= range.high
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn share<T>(all: &[T], is: impl Fn(&T) -> bool) -> f64 {
+        all.iter().filter(|x| is(x)).count() as f64 / all.len() as f64
+    }
+
+    /// Doughs as varied as the first guess says, with scans as noisy as assumed: then the
+    /// percentiles must come true, within three standard deviations for this many doughs.
+    #[test]
+    fn ranges_hold_the_truth_as_often_as_they_say() {
+        const COUNT: u32 = 300;
+        let seeds: Vec<u64> = (1..=u64::from(COUNT)).collect();
+        let doughs = in_parallel(&seeds, |seed| {
+            let scans = 1 + u32::try_from(seed % 6).unwrap();
+            let (_, truth, e) = simulate(seed, scans, Doughs::Any);
+            (truth, e)
+        });
+        let check = |what: &str, expected: f64, is: &dyn Fn(&(Truth, RiseEstimate)) -> bool| {
+            let measured = share(&doughs, is);
+            let deviation = (expected * (1.0 - expected) / f64::from(COUNT)).sqrt();
+            assert!(
+                (measured - expected).abs() < 3.0 * deviation,
+                "{what}: {measured:.3} of doughs, not {expected}"
+            );
+        };
+        check("rise in range", 0.8, &|(t, e)| holds(t.rise, e.rise));
+        check("rise below low", 0.1, &|(t, e)| t.rise < e.rise.low);
+        check("rise below middle", 0.5, &|(t, e)| t.rise < e.rise.middle);
+        // Not the high end: it is often infinite, and then nothing is above it.
+        check("doubled before low", 0.1, &|(t, e)| {
+            t.doubled_h < e.target_time_h.low
+        });
+    }
+
+    /// The table in `docs/RISE_RESEARCH.md`:
+    /// `cargo test --release -p proofreader-core coverage_table -- --ignored --nocapture`
+    #[test]
+    #[ignore = "prints a table, checks nothing"]
+    #[allow(clippy::print_stdout)]
+    fn coverage_table() {
+        let seeds: Vec<u64> = (1..=2000).collect();
+        for doughs in [Doughs::Any, Doughs::Slow, Doughs::VerySlow, Doughs::Fast] {
+            for scans in [1, 2, 3, 4, 5, 6, 12] {
+                let all = in_parallel(&seeds, |seed| {
+                    let (measured, truth, e) = simulate(seed, scans, doughs);
+                    // As `proofreader-rise --check`: when is the next scan's volume reached?
+                    let target = truth.next.volume_m3 / e.start_volume_m3 - 1.0;
+                    let forecast = (target > 0.0).then(|| estimate(&measured, target));
+                    (truth, e, forecast)
+                });
+                let doubling: Vec<_> = all.iter().filter(|a| a.0.doubled_h.is_finite()).collect();
+                let forecast: Vec<_> = all.iter().filter(|a| a.2.is_some()).collect();
+                let in_time =
+                    |(t, e, _): &(Truth, RiseEstimate, _)| holds(t.doubled_h, e.target_time_h);
+                println!(
+                    "| {doughs:?} | {scans} | {:.0} % | {:.0} % | {:.0} % | {:.0} % | {:.0} % |",
+                    100.0 * share(&all, |(t, e, _)| holds(t.rise, e.rise)),
+                    100.0 * share(&all, in_time),
+                    100.0 * share(&doubling, |a| in_time(a)),
+                    100.0 * share(&doubling, |a| a.0.doubled_h > a.1.target_time_h.high),
+                    100.0
+                        * share(&forecast, |a| {
+                            a.2.is_some_and(|f| holds(a.0.next.time_h, f.target_time_h))
+                        }),
+                );
+            }
+        }
     }
 }

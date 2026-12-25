@@ -49,7 +49,7 @@ pub enum CoreError {
     #[error("no scans to estimate the rise from")]
     NoScans,
     /// A time is before the first scan, more than 96 hours away, or not a number.
-    #[error("time must be within 96 hours of the first scan, got {0} hours")]
+    #[error("time must be within 96 hours of the first scan, got {0:.1} hours")]
     InvalidTime(f64),
     /// A temperature no dough, bowl or kitchen has.
     #[error("implausible temperature: {0} °C")]
