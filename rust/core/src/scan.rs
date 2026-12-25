@@ -30,7 +30,8 @@ const SURROUNDINGS_M: f32 = 0.3;
 /// The dough must lie within this distance of the starting point.
 const REACH_M: f32 = 0.28;
 
-/// Points this close to the counter are counter.
+/// Points this close to the counter are counter. A lower limit changes the dough's volume by less
+/// than 1 % and can let in more counter (docs/SPIKE.md).
 const COUNTER_MARGIN_M: f32 = 0.01;
 /// If the dough's lowest points (5th percentile) are higher than this, the plane isn't what it
 /// stands on.
