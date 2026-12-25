@@ -75,8 +75,8 @@ internal enum class Experiment(
                 Step("leave", "Go to the home screen, then come back to the app.", on(TestEvent.CameraBack)),
                 Step(
                     "not_kept",
-                    "In Developer options, turn on \"Don't keep activities\". Leave the app and come back 3 times. " +
-                        "The camera comes back each time.",
+                    "In Settings > System > Developer options, turn on \"Don't keep activities\". Leave the app and " +
+                        "come back 3 times. The camera comes back each time.",
                 ),
                 Step(
                     "not_kept_recording",
@@ -136,38 +136,42 @@ internal enum class Experiment(
                 ),
                 Step(
                     "ruler",
-                    "Look where the 0 of your ruler is. If it isn't at the very end, add the missing part to every " +
-                        "depth and height you measure.",
+                    "Look where the 0 of your ruler is. If it isn't at the very end, mark the missing part on paper, " +
+                        "measure the mark and note its size; otherwise note 0. Always note plain readings and never " +
+                        "add this yourself. Plain depths you noted before are fine.",
                 ),
                 Step("scale", "Put the bowl on the scale and set it to zero."),
                 Step(
                     "first_water",
-                    "Pour in 250 g of water. Stand the ruler upright in the middle. Note the weight, and the depth " +
-                        "in millimetres.",
+                    "Pour in 250 g of water. Note the weight while nothing touches the bowl. Then stand the ruler " +
+                        "upright in the middle, note the depth in millimetres, and take the ruler out.",
                 ),
                 Step(
                     "more_water",
-                    "Repeat every 250 g up to 1 kg, then every 500 g until it is nearly full. Each time, note the " +
-                        "weight of all the water so far, and its depth.",
+                    "Repeat this every 250 g up to 1 kg, then every 500 g until it is nearly full. Don't set the " +
+                        "scale to zero in between: each weight is all the water so far.",
                 ),
                 Step(
                     "rim_width",
-                    "Empty the bowl. Measure the inside width at the rim, straight across, in millimetres.",
+                    "Empty the bowl. Lay the ruler straight across the rim, with its 0 mark at the inside edge. Note " +
+                        "the width up to the inside edge on the other side.",
                 ),
                 Step(
                     "inside_depth",
-                    "Optional; tick it if you skip it. Lay something straight across the rim, and measure from " +
-                        "there down to the middle of the inside bottom.",
+                    "Lay something straight across the rim. Stand the ruler on the middle of the inside bottom, and " +
+                        "note the reading at the lower edge of the straight thing.",
                 ),
                 Step(
                     "bottom_height",
-                    "Measure how high the inside bottom is above the counter. Take care: 1 mm off shifts every " +
-                        "volume by 25 to 40 mL. One way: the rim's height above the counter, minus the inside depth.",
+                    "With the bowl on the counter, stand the same end of the ruler on the counter and note the " +
+                        "reading at that same edge. Claude subtracts the inside depth to get the height of the " +
+                        "bottom; the missing part cancels out. Take care with both: 1 mm off shifts every volume by " +
+                        "25 to 40 mL.",
                 ),
                 Step(
                     "send_numbers",
-                    "Send Claude all the numbers: every water weight with its depth, the inside width at the rim, " +
-                        "the height of the inside bottom above the counter, and the inside depth if you measured it.",
+                    "Send Claude all the readings: every water weight with its depth, the width at the rim, the " +
+                        "inside depth, the rim's height above the counter, and the size of the ruler's missing part.",
                 ),
             ),
         scanType = ScanType.EMPTY_BOWL,

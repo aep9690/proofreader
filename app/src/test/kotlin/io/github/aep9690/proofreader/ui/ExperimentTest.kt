@@ -17,13 +17,20 @@ class ExperimentTest {
         )
     }
 
+    /** Ticks are saved with these. */
     @Test
-    fun stepIdsAreUniqueAndSavable() {
-        for (test in Experiment.entries) {
-            val ids = test.steps.map { it.id }
-            assertEquals(ids.distinct(), ids)
-            assertTrue(ids.all { it.matches(Regex("[a-z0-9_]+")) })
-        }
+    fun stepIdsAreStable() {
+        val ids = Experiment.entries.map { test -> test.steps.joinToString(" ") { it.id } }
+        val expected =
+            listOf(
+                "ring hide_depth fields record sideways dark_mode quick_restart ready leave not_kept " +
+                    "not_kept_recording keep_again delete_recordings",
+                "measure lay record",
+                "scan ruler scale first_water more_water rim_width inside_depth bottom_height send_numbers",
+                "tape side_1 turn side_2 full",
+                "weigh start rising ready done counter outcome",
+            )
+        assertEquals(expected, ids)
     }
 
     @Test

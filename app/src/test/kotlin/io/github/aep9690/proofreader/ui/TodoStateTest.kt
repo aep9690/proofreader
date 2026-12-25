@@ -85,6 +85,27 @@ class TodoStateTest {
         progress(experiment).zip(experiment.steps).filter { (p, step) -> p.isTicked(step) }.map { (_, step) -> step.id }
 
     @Test
+    fun eachOldTickGoesToItsOwnStep() {
+        // Written out here, to notice a mistake in oldStepOrder. "" is a step that is gone.
+        val old =
+            mapOf(
+                Experiment.PHONE_CHECK to listOf("ring", "hide_depth", "fields", "record", "ready", "leave", ""),
+                Experiment.KNOWN_BOX to listOf("measure", "lay", "record"),
+                Experiment.BOWL_SHAPE to listOf("scan", "scale", "first_water", "more_water", "rim_width", ""),
+                Experiment.TURN_BOWL to listOf("tape", "side_1", "turn", "side_2", "full"),
+                Experiment.FULL_RISE to listOf("weigh", "start", "rising", "ready", "done", "counter", "outcome"),
+            )
+        assertEquals(Experiment.entries.toSet(), old.keys)
+        for ((test, ids) in old) {
+            ids.forEachIndexed { position, id ->
+                storage.saved[test.id] = ids.indices.joinToString(",") { if (it == position) "0h" else "0" }
+                val ticked = TodoState(ScanForm()).loaded().tickedIds(test)
+                assertEquals("${test.id} $position", listOf(id).filter { it.isNotEmpty() }, ticked)
+            }
+        }
+    }
+
+    @Test
     fun ticksOfTheFirstReleaseStayWithTheirSteps() {
         storage.saved +=
             mapOf(

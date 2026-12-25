@@ -73,6 +73,16 @@ class ScanFormTest {
     }
 
     @Test
+    fun nothingIsLostIfNothingWasTaken() {
+        form.clearMomentary()
+        form.bowlF.setTextAndPlaceCursorAtEnd("20") // invalid, so it stays
+        val putBack = form.takeMomentary()
+        form.turns.start()
+        assertTrue(putBack())
+        assertEquals("20", form.bowlF.text.toString())
+    }
+
+    @Test
     fun saysToTypeAgainOnlyWhatWasLost() {
         val full = IOException("disk full")
         assertEquals("Could not save: disk full", saveProblem("Could not save", full, lost = false))
