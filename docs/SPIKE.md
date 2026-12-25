@@ -15,6 +15,11 @@ The app lists the tests to run on its *To do* tab, one subtab each, with steps t
 *End test*, recordings and ready marks are saved with the test's id. The sections below have more
 detail.
 
+Where it can tell reliably, the phone ticks a step itself (`ui/Check.kt`): for example after a
+recording that was long enough, kept tracking, had the dough marked, and has the weight or
+temperatures the step asks for. If a recording doesn't count, the step says why. Tap a step to tick
+it whatever the phone found, or to start that step over.
+
 ## Recording a test object
 
 1. **Pick an object.** A matte, textured box about the size of a dough bowl: a cereal box or

@@ -74,6 +74,9 @@ import io.github.aep9690.proofreader.recording.writeWhole
 import io.github.aep9690.proofreader.sensors.Barometer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -120,12 +123,12 @@ fun SpikeScreen(
             .fillMaxSize()
             .background(Black)
             .safeDrawingPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 24.dp, vertical = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.Bottom) {
-            BasicText("Proofreader", style = TextStyle(color = White, fontSize = 24.sp))
+            BasicText("Proofreader", style = Style.title.copy(fontSize = 24.sp))
             Spacer(Modifier.padding(start = 12.dp))
-            BasicText(coreLabel(core), style = TextStyle(color = Secondary, fontSize = 12.sp))
+            BasicText(coreLabel(core), style = Style.small)
         }
         Spacer(Modifier.height(8.dp))
         PageTabs(page, onSelect = { page = it })
@@ -134,7 +137,7 @@ fun SpikeScreen(
             if (hasCamera) {
                 Column {
                     RunningExperiment(todo, onShow = { page = Page.TODO })
-                    DepthCapture(form, Modifier.fillMaxSize())
+                    DepthCapture(form, todo::report, Modifier.fillMaxSize())
                 }
             } else {
                 BasicText(
@@ -173,6 +176,7 @@ private class Capture(
     private val activity: Activity,
     private val uiScope: CoroutineScope,
     val form: ScanForm,
+    private val report: (TestEvent) -> Unit,
 ) {
     private val appScope = (activity.application as ProofreaderApp).appScope
     val controller = ArController(activity)
@@ -198,6 +202,10 @@ private class Capture(
     var showDepth by mutableStateOf(true)
         private set
 
+    /** Waits for depth after the app was left while depth worked. */
+    private var backJob: Job? = null
+    private var hadDepth = false
+
     /** Counts starts, so files created late are matched to the recording they belong to. */
     private var generation = 0
     var saved by mutableStateOf(emptyList<RecordingSummary>())
@@ -210,6 +218,15 @@ private class Capture(
             when (val outcome = controller.resume()) {
                 is ArController.Outcome.Ready -> {
                     renderer.session = outcome.session
+                    if (hadDepth) {
+                        backJob =
+                            uiScope.launch {
+                                // The first value is from before the app was left. hasDepth stays true
+                                // without new depth; the distance doesn't.
+                                renderer.status.drop(1).first { it.distanceMm != null }
+                                report(TestEvent.CameraBack)
+                            }
+                    }
                     glView.onResume()
                     null
                 }
@@ -223,6 +240,8 @@ private class Capture(
 
     /** Lifecycle ON_PAUSE: stops recording and the camera. */
     fun pause() {
+        backJob?.cancel()
+        hadDepth = renderer.status.value.hasDepth
         stop()
         glView.onPause() // waits for the GL thread, so the session is no longer in use
         barometer.stop()
@@ -233,10 +252,11 @@ private class Capture(
         uiScope.launch {
             storage("Could not recover an unfinished recording") {
                 recoverOnce.withLock {
-                    if (!recovered) recordings.recoverUnfinished()
+                    val found = !recovered && recordings.recoverUnfinished()
                     recovered = true
+                    found
                 }
-            }
+            }?.let { if (it) report(TestEvent.Recovered) }
             storage("Could not list the recordings") { recordings.list() }?.let { saved = it }
         }
     }
@@ -280,7 +300,9 @@ private class Capture(
                 }
             withContext(Dispatchers.Main) {
                 savingReady = false
-                if (failure != null) {
+                if (failure == null) {
+                    report(TestEvent.ReadySaved)
+                } else {
                     putBack()
                     storageProblem = "Could not save: ${failure.message}"
                 }
@@ -326,7 +348,7 @@ private class Capture(
                 } else {
                     // Stopped while the files were being created: close them straight away.
                     val final = form.details(form.scanType ?: type)
-                    appScope.launch { finish(writer, final) }
+                    appScope.launch { finish(writer, final, ArStatus()) }
                 }
             }
         }
@@ -343,13 +365,14 @@ private class Capture(
     fun stop() {
         recording = false
         val writer = renderer.writer ?: return
+        val last = renderer.status.value
         renderer.writer = null
         renderer.dough.clear()
         val final = form.scanType?.let(form::details) ?: writer.startDetails
         // After a storage error they were not saved, so they stay on screen.
         if (writer.error == null) form.clearMomentary()
         // App scope: the files are closed even if this screen is gone by then.
-        appScope.launch { finish(writer, final) }
+        appScope.launch { finish(writer, final, last) }
     }
 
     fun delete(r: RecordingSummary) {
@@ -362,9 +385,21 @@ private class Capture(
     private suspend fun finish(
         writer: RecordingWriter,
         details: ScanDetails,
+        last: ArStatus,
     ) {
         writer.finish(details)
         withContext(Dispatchers.Main) {
+            report(
+                TestEvent.Recorded(
+                    details = details,
+                    seconds = last.recordingSeconds,
+                    frames = writer.framesWritten,
+                    dropped = writer.framesDropped,
+                    jumped = last.jumped,
+                    marked = last.doughMarked,
+                    saved = writer.error == null,
+                ),
+            )
             writer.error?.let { storageProblem = "Recording may be incomplete: ${it.message}" }
             refresh()
         }
@@ -394,11 +429,12 @@ private class Capture(
 @Composable
 private fun DepthCapture(
     form: ScanForm,
+    report: (TestEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val activity = LocalActivity.current ?: return
     val uiScope = rememberCoroutineScope()
-    val capture = remember { Capture(activity, uiScope, form) }
+    val capture = remember { Capture(activity, uiScope, form, report) }
     val status by capture.renderer.status.collectAsStateWithLifecycle()
 
     LifecycleEffects(

@@ -10,14 +10,17 @@ import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Which steps are ticked and which experiment is running. Remembered between app starts. */
+/** Progress of the tests, and which one is running. Remembered between app starts. Main thread only. */
 internal class TodoState(
     private val form: ScanForm,
 ) {
-    private val ticked = mutableStateMapOf<Experiment, Set<Int>>()
+    private val steps = mutableStateMapOf<Experiment, List<Progress>>()
 
     /** Null until [load] is done; until then nothing can be changed. */
     private var store by mutableStateOf<SharedPreferences?>(null)
+
+    /** What happened before [load] was done. */
+    private val early = mutableListOf<TestEvent>()
 
     /** The experiment new recordings belong to. */
     val running: Experiment? get() = form.experiment
@@ -32,36 +35,48 @@ internal class TodoState(
                 val prefs = context.getSharedPreferences("todo", Context.MODE_PRIVATE)
                 prefs to prefs.all // waits for the file, so not on the main thread
             }
-        Experiment.entries.forEach { ticked[it] = parseTicks(values[it.id] as? String, it.steps.size) }
-        if (!form.recording) form.experiment = Experiment.entries.find { it.id == values[RUNNING] }
+        Experiment.entries.forEach { steps[it] = Progress.load(values[it.id] as? String, it.steps.size) }
+        form.experiment = Experiment.entries.find { it.id == values[RUNNING] }
         store = prefs
+        early.forEach(::report)
+        early.clear()
     }
 
-    fun isTicked(
+    fun progress(experiment: Experiment): List<Progress> =
+        steps[experiment] ?: Progress.load(null, experiment.steps.size)
+
+    fun toggle(
         experiment: Experiment,
         step: Int,
-    ): Boolean = step in ticked[experiment].orEmpty()
+    ) = save(
+        experiment,
+        progress(experiment).mapIndexed { i, p -> if (i == step) p.toggled(experiment.steps[i]) else p },
+    )
 
-    fun isDone(experiment: Experiment): Boolean = ticked[experiment].orEmpty().size == experiment.steps.size
+    /** Starts the experiment over. */
+    fun clear(experiment: Experiment) = save(experiment, Progress.load(null, experiment.steps.size))
 
-    fun tick(
-        experiment: Experiment,
-        step: Int,
-    ) {
-        val before = ticked[experiment].orEmpty()
-        saveTicks(experiment, if (step in before) before - step else before + step)
+    /**
+     * Lets an experiment's checks judge what happened: the one a recording was filed under, which
+     * may have ended while the files were being written, or else the running one.
+     */
+    fun report(event: TestEvent) {
+        if (store == null) {
+            early += event
+            return
+        }
+        val id = if (event is TestEvent.Recorded) event.details.experiment else running?.id
+        val experiment = Experiment.entries.find { it.id == id } ?: return
+        save(experiment, progress(experiment).zip(experiment.steps) { p, step -> p.after(event, step) })
     }
 
-    /** Unticks everything, to do the experiment again. */
-    fun clear(experiment: Experiment) = saveTicks(experiment, emptySet())
-
-    private fun saveTicks(
+    private fun save(
         experiment: Experiment,
-        steps: Set<Int>,
+        progress: List<Progress>,
     ) {
         val prefs = store ?: return
-        ticked[experiment] = steps
-        prefs.edit { putString(experiment.id, steps.sorted().joinToString(",")) }
+        steps[experiment] = progress
+        prefs.edit { putString(experiment.id, Progress.save(progress)) }
     }
 
     fun start(experiment: Experiment) {
@@ -79,19 +94,7 @@ internal class TodoState(
         store?.edit { putString(RUNNING, experiment?.id) }
     }
 
-    companion object {
-        private const val RUNNING = "running"
-
-        /** Reads ticks such as "0,2"; anything that isn't one of [count] steps is ignored. */
-        fun parseTicks(
-            text: String?,
-            count: Int,
-        ): Set<Int> =
-            text
-                .orEmpty()
-                .split(',')
-                .mapNotNull { it.toIntOrNull() }
-                .filter { it in 0 until count }
-                .toSet()
+    private companion object {
+        const val RUNNING = "running"
     }
 }
