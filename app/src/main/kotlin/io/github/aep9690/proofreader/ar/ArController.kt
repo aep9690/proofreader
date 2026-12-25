@@ -12,22 +12,26 @@ import com.google.ar.core.exceptions.UnavailableException
 import com.google.ar.core.exceptions.UnsupportedConfigurationException
 import io.github.aep9690.proofreader.recording.CameraInfo
 import io.github.aep9690.proofreader.recording.SettingsMeta
+import kotlinx.coroutines.CoroutineScope
 
 /**
  * Owns the ARCore [Session]: checks that ARCore is installed, configures the one capture
  * setup the spike uses, and follows the activity lifecycle. Call from the main thread, with the
- * GL thread paused (GLSurfaceView.onPause) around [pause] and [close].
+ * GL thread paused (GLSurfaceView.onPause) around [resume], [pause] and [close].
  *
  * The setup is raw depth only, autofocus, and 1280×720 for both the CPU image and the GPU
  * texture; docs/SPIKE.md ("Capture setup") has the comparison behind it.
  */
 class ArController(
     private val activity: Activity,
+    /** Must outlive the activity: a session is closed after it is gone. */
+    private val appScope: CoroutineScope,
 ) {
     var session: Session? = null
         private set
 
     private var installRequested = false
+    private var camera: CameraInfo? = null
 
     /** Result of [resume]: the session, or a message for the user. */
     sealed interface Outcome {
@@ -45,10 +49,12 @@ class ArController(
         SettingsMeta(
             depthMode = "raw_depth_only",
             focusMode = "auto",
-            camera = session?.let { info(it.cameraConfig) },
+            camera = camera,
         )
 
-    fun resume(): Outcome {
+    /** Suspends only before creating a session, while an earlier one is still closing. */
+    suspend fun resume(): Outcome {
+        if (session == null) closer.await()
         val s =
             session ?: when (val created = create()) {
                 is Outcome.Ready -> created.session
@@ -56,6 +62,8 @@ class ArController(
             }
         return try {
             s.resume()
+            // Read now: ARCore doesn't say whether it is safe while the GL thread uses the session.
+            camera = info(s.cameraConfig)
             Outcome.Ready(s)
         } catch (e: CameraNotAvailableException) {
             Outcome.Problem("Camera unavailable (another app may be using it): ${e.message}")
@@ -66,10 +74,14 @@ class ArController(
         session?.pause()
     }
 
+    /** Call after [pause]. Returns at once; the session closes in the background. */
     fun close() {
-        session?.close()
+        session?.let(::closeLater)
         session = null
+        camera = null
     }
+
+    private fun closeLater(s: Session) = closer.close(appScope) { s.close() }
 
     private fun create(): Outcome =
         try {
@@ -87,7 +99,7 @@ class ArController(
 
     private fun configured(s: Session): Outcome {
         if (!s.isDepthModeSupported(Config.DepthMode.RAW_DEPTH_ONLY)) {
-            s.close()
+            closeLater(s)
             return Outcome.Problem("This phone does not support ARCore raw depth.")
         }
         return try {
@@ -105,12 +117,15 @@ class ArController(
             session = s
             Outcome.Ready(s)
         } catch (e: UnsupportedConfigurationException) {
-            s.close()
+            closeLater(s)
             Outcome.Problem("Not supported on this phone: ${e.message}")
         }
     }
 
     private companion object {
+        /** Shared, because a new activity's session must wait for the old one's. */
+        val closer = BackgroundClose()
+
         val PREFERRED_SIZE = Size(1280, 720)
         const val PREFERRED_FPS = 30
 

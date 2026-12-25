@@ -215,3 +215,28 @@ def test_experiment(tmp_path: Path) -> None:
     meta = json.loads((root / "meta.json").read_text(encoding="utf-8"))
     (root / "meta.json").write_text(json.dumps(meta | {"experiment": "known_box"}))
     assert load_recording(root).experiment == "known_box"
+
+
+@pytest.mark.parametrize("final", [None, "", '{"format_version": 6, "notes": "fl'])
+def test_unfinished_metadata_falls_back_to_the_start(tmp_path: Path, final: str | None) -> None:
+    root = write_recording(tmp_path / "rec", 2)
+    (root / "meta.json").rename(root / "meta-start.json")
+    if final is not None:
+        (root / "meta.json").write_text(final)
+    rec = load_recording(root)
+    assert rec.notes == "flat wall"
+    assert len(rec) == 2
+
+
+def test_finished_metadata_wins_over_the_start(tmp_path: Path) -> None:
+    root = write_recording(tmp_path / "rec", 1)
+    meta = json.loads((root / "meta.json").read_text(encoding="utf-8"))
+    (root / "meta-start.json").write_text(json.dumps(meta | {"notes": "typed too early"}))
+    assert load_recording(root).notes == "flat wall"
+
+
+def test_damaged_metadata_without_a_start_is_rejected(tmp_path: Path) -> None:
+    root = write_recording(tmp_path / "rec", 1)
+    (root / "meta.json").write_text("")
+    with pytest.raises(ValueError, match="Expecting value"):
+        load_recording(root)
