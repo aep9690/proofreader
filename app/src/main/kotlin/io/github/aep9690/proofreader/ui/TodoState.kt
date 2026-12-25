@@ -42,15 +42,14 @@ internal class TodoState(
                 val prefs = open()
                 prefs to prefs.all
             }
-        Experiment.entries.forEach { steps[it] = Progress.load(values[it.id] as? String, it.steps.size) }
+        Experiment.entries.forEach { steps[it] = Progress.load(values[it.id] as? String, it.steps, it.oldStepOrder) }
         form.experiment = Experiment.entries.find { it.id == values[RUNNING] }
         store = prefs
         early.forEach(::report)
         early.clear()
     }
 
-    fun progress(experiment: Experiment): List<Progress> =
-        steps[experiment] ?: Progress.load(null, experiment.steps.size)
+    fun progress(experiment: Experiment): List<Progress> = steps[experiment] ?: Progress.load(null, experiment.steps)
 
     /** How many steps are ticked. */
     fun ticked(experiment: Experiment): Int =
@@ -67,7 +66,7 @@ internal class TodoState(
     /** Starts the experiment over. */
     fun clear(experiment: Experiment) {
         if (unmatched == experiment) unmatched = null
-        save(experiment, Progress.load(null, experiment.steps.size))
+        save(experiment, Progress.load(null, experiment.steps))
     }
 
     /**
@@ -93,7 +92,7 @@ internal class TodoState(
     ) {
         val prefs = store ?: return
         steps[experiment] = progress
-        prefs.edit { putString(experiment.id, Progress.save(progress)) }
+        prefs.edit { putString(experiment.id, Progress.save(experiment.steps, progress)) }
     }
 
     /** Starts [experiment], or carries on with it: then a scan type already chosen stays. */

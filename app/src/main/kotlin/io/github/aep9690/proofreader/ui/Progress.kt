@@ -33,18 +33,33 @@ internal data class Progress(
     }
 
     companion object {
-        /** For example "0,2,1h": nothing yet, 2 passes, 1 pass and ticked by hand. */
-        fun save(steps: List<Progress>): String =
-            steps.joinToString(",") { "${it.passes}${if (it.byHand) BY_HAND else ""}" }
+        /** For example "ring:0,record:2,ready:1h": nothing yet, 2 passes, 1 pass and ticked by hand. */
+        fun save(
+            steps: List<Step>,
+            progress: List<Progress>,
+        ): String =
+            steps.zip(progress).joinToString(",") { (step, p) ->
+                "${step.id}:${p.passes}${if (p.byHand) BY_HAND else ""}"
+            }
 
-        /** Reads what [save] wrote; anything else counts as not done. Always returns [count] steps. */
+        /**
+         * Reads what [save] wrote, one item for each of [steps]; anything else counts as not done.
+         * Older app versions saved no ids: then [oldOrder] has the ids by position.
+         */
         fun load(
             text: String?,
-            count: Int,
+            steps: List<Step>,
+            oldOrder: List<String> = emptyList(),
         ): List<Progress> {
             val parts = text.orEmpty().split(',')
-            return List(count) {
-                val part = parts.getOrElse(it) { "" }
+            val saved =
+                if (parts.any { ':' in it }) {
+                    parts.associate { it.substringBefore(':') to it.substringAfter(':') }
+                } else {
+                    oldOrder.zip(parts).toMap()
+                }
+            return steps.map {
+                val part = saved[it.id].orEmpty()
                 Progress(
                     passes = part.removeSuffix(BY_HAND).toIntOrNull()?.coerceAtLeast(0) ?: 0,
                     byHand = part.endsWith(BY_HAND),

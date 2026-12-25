@@ -79,17 +79,19 @@ internal class ScanForm {
 
     /**
      * Clears notes and temperatures, and returns a function that puts them back. While the next
-     * recording runs it does nothing and returns false: they would be saved with that one.
+     * recording runs it does nothing, because they would be saved with that one. It returns false
+     * if that loses something.
      */
     fun takeMomentary(): () -> Boolean {
-        val taken = (temperatureFields + notes).map { it to it.text.toString() }
+        val before = (temperatureFields + notes).map { it to it.text.toString() }
         clearMomentary()
+        val taken = before.filter { (field, text) -> text.isNotEmpty() && field.text.isEmpty() }
         return {
             // Anything typed since then stays.
             if (!recording) {
                 taken.forEach { (field, text) -> if (field.text.isEmpty()) field.setTextAndPlaceCursorAtEnd(text) }
             }
-            !recording
+            !recording || taken.isEmpty()
         }
     }
 
@@ -104,6 +106,13 @@ internal class ScanForm {
             doughC = ScanInput.fahrenheitToC(doughF.text.toString()),
         )
 }
+
+/** Says [what] went wrong and why. [lost]: the notes and temperatures couldn't be put back. */
+internal fun saveProblem(
+    what: String,
+    cause: Throwable,
+    lost: Boolean,
+): String = "$what: ${cause.message}" + if (lost) ". Type the notes and temperatures again." else ""
 
 internal fun isValidWeight(field: TextFieldState) =
     field.text.isEmpty() || ScanInput.weightG(field.text.toString()) != null
