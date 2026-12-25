@@ -14,6 +14,7 @@ dependencies = [
 proofreader-ply = "proofreader_analysis.cli:ply_main"
 proofreader-volume = "proofreader_analysis.cli:volume_main"
 proofreader-rise = "proofreader_analysis.cli:rise_main"
+proofreader-outline-check = "proofreader_analysis.outline_check:main"
 
 [dependency-groups]
 dev = [

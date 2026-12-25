@@ -340,20 +340,32 @@ between photos has to decide, as in the volume measurement.
 A lump of the same colour is cut off if the bridge to it is at most about 4 mask pixels wide (1/40 of
 the photo's longer side); a wider one joins it to the dough.
 
-**Still to do: compare phone and desktop.** The smallest way needs no app change:
+**Still to do: compare phone and desktop.** Plug in the phone with USB debugging on, then in
+`analysis/`:
 
-1. Add `rust/core/examples/outline.rs`: read a file of raw 1280×720 RGB photos and one of starting
-   points, run `dough_mask` 20 times on each, print the median time and write the masks to a file.
-   Clippy warns about `println!` here and CI treats warnings as errors, so allow
-   `clippy::print_stdout` in that file.
-2. Save about 30 photos as raw RGB on the desktop, so that both sides start from the same bytes. Pick
-   the starting points by hand, really on the dough.
-3. Build it with `cargo ndk -t arm64-v8a build --release --example outline`. `adb push` it and the
-   photos to `/data/local/tmp`, run it with `adb shell`, and `adb pull` the masks.
-4. Run the same example on the desktop and count separately: photos where only one side gives a mask,
-   photos where the masks differ by more than their edges, and differing edge pixels in the others.
-   A few edge pixels are possible, because `exp`, `ln`, `cbrt` and `powf` come from each system's own
-   maths library. The first two need a closer look.
+```sh
+uv run proofreader-outline-check ~/Proofreader/rec-20261224-*
+```
+
+It needs what building the app needs (`docs/BUILDING.md`): `adb`, `cargo-ndk` and the NDK. It runs
+`rust/core/examples/outline.rs` on both sides, 20 times on each of 30 photos, and removes its files
+from the phone again. With `--desktop-only` it needs no phone and compares two runs on the desktop,
+which must be equal. Only 1280×720 photos are used, the size the app takes.
+
+The starting points are the recorded taps. For recordings without one they come from
+`analysis/outline-points.csv`: the photo's number, and how far across and down the dough is, as
+fractions of the photo. It has 36 points for the photos of 2026-12-24, chosen by eye; add lines for
+other recordings.
+
+It counts photos where only one side gives a mask, photos where the masks differ by more than a few
+edge pixels, and differing edge pixels in the others. An edge pixel has both dough and background
+among the 3×3 pixels around it, in both masks. A few of those are possible, because `exp`, `ln`,
+`cbrt` and `powf` come from each system's own maths library. More than 10 % of the outline's length
+is too many: rounding flips single pixels, while an outline that moved or grew by one pixel differs
+along much of it.
+
+The command fails (exit code 1) if there are photos of the first two kinds, which need a closer look,
+or if no photo gave a mask. If any pixel differs, it keeps the masks and says where.
 
 This times the algorithm alone. The time inside the app can differ, because Android may run its
 background threads on slower cores.
