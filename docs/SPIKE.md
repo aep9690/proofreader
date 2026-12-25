@@ -391,7 +391,7 @@ Why it is left out:
 - Without a bowl file, and on the bare counter, it makes the rise worse everywhere. Every scan counts
   space under the dough, which cancels out in the rise; a true starting volume removes it from one side only.
   The smaller time error there is no reason to use it. Part of it is only that a second measurement averages out noise:
-  with true volumes it also falls, from 38 to 32 min. The rest comes from a rise that is measured too large, which moves
+  with true volumes it also falls, from 38 to 32 min. The rest probably comes from a rise that is measured too large, which moves
   every forecast earlier. The dough is then called ready too soon more often: on the counter, 20 to 22 % double later than the range if they
   had risen by 20 % before the first scan.
 - With the bowl's shape it helps while the weight and the scans agree to about 10 %. At 20 % it makes the rise worse for

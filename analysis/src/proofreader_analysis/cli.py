@@ -256,7 +256,9 @@ def _measure_bake(
             msg = f"{name}: {e}"
             raise ValueError(msg) from e
         print(f"{name}: {hours * 60:4.0f} min  {volume * 1000:.2f} L{note}")
-        weight = _weight(rec, weight)  # the dough is the same in later scans
+        before, weight = weight, _weight(rec, weight)  # the dough is the same in later scans
+        if before is not None and weight is not None and weight != before:
+            print(f"  the weight is now {weight:.0f} g, was {before:.0f} g: is it the same dough?")
         _print_weight(rec, weight, dough, inside)
     return bake, ranges
 

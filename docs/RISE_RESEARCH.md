@@ -92,7 +92,8 @@ from the numbers below, not a measurement of the owner's dough. It is a gas-free
   after mixing. Before a second rise the dough is less dense than this says.
 - **Water matters little.** From the ingredients' densities (flour 1.45, water 1.00, salt 2.17, as in
   Campbell), gas-free dough is 1.24 with 60 % water and 1.21 with 80 %. Measured values are 1–4 %
-  higher. Part of that may be flour taking up water, and in Campbell's own dough part is the freezing.
+  higher. Part of that may be flour taking up water; in Campbell's own dough the freezing
+  explains all of it.
 - **Butter, sugar, egg and milk** nearly cancel out: butter is lighter than dough and sugar heavier. The
   same sum gives 1.25 for a cinnamon roll dough (per 100 flour: 45 milk, 12 egg, 12 butter, 12 sugar) and
   1.23 with 25 butter and 20 sugar. For these four ingredients I used usual densities, not a source.

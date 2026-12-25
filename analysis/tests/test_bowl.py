@@ -227,7 +227,22 @@ def test_later_scans_use_the_weight_of_the_first(
         with_details(tmp_path / "later", "20:40", "rising"),
     ]
     assert rise_main([*recordings, "--bowl", str(write_bowl(tmp_path / "bowl.toml"))]) == 0
-    assert capsys.readouterr().out.count("too small for 5000 g") == 2
+    out = capsys.readouterr().out
+    assert out.count("too small for 5000 g") == 2
+    assert "is it the same dough?" not in out
+
+
+def test_rise_says_if_the_weight_changes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for name in ("start", "later"):
+        write_sweep(tmp_path / name, draw=in_bowl)
+    recordings = [
+        with_details(tmp_path / "start", "20:00", "start_of_rise", 1090),
+        with_details(tmp_path / "later", "20:40", "rising", 1500),
+    ]
+    assert rise_main([*recordings, "--bowl", str(write_bowl(tmp_path / "bowl.toml"))]) == 0
+    assert "the weight is now 1500 g, was 1090 g" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("grams", ["1.09", "nan", "a lot"])
