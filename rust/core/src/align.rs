@@ -199,6 +199,42 @@ mod tests {
     }
 
     #[test]
+    fn images_with_few_points_use_their_neighbours() {
+        let (all, all_ends) = images(|i| 0.004 * (i * 0.3).sin());
+        let (mut points, mut ends) = (Vec::new(), Vec::new());
+        let mut start = 0;
+        for (i, &end) in all_ends.iter().enumerate() {
+            // Three images in a row have too few points, even together.
+            let step = if (4..7).contains(&i) { 160 } else { 1 };
+            points.extend(all[start..end].iter().step_by(step));
+            ends.push(points.len());
+            start = end;
+        }
+        align_heights(&mut points, &ends);
+        let (low, high) = errors(&points, &ends);
+        assert!(high - low < 0.003, "{low} to {high}");
+    }
+
+    #[test]
+    fn steep_parts_are_not_used() {
+        // A slope at 45 degrees to the map's squares, `steep` up for 1 along.
+        let used = |steep: f32| {
+            let height = |x: f32, z: f32| steep * (x + z) / 2.0_f32.sqrt();
+            let steps = || (-50_i16..50).map(|i| (f32::from(i) + 0.5) * 0.001);
+            let points: Vec<[f32; 3]> = steps()
+                .flat_map(|x| steps().map(move |z| [x, height(x, z), z]))
+                .collect();
+            let miss = Surface::new(&points).miss(&[0.001, height(0.001, 0.001) + 0.002, 0.001]);
+            if let Some(miss) = miss {
+                assert_relative_eq!(miss, 0.002, epsilon = 1e-4);
+            }
+            miss.is_some()
+        };
+        assert!(used(1.1));
+        assert!(!used(1.3));
+    }
+
+    #[test]
     fn copes_with_empty_and_bad_input() {
         align_heights(&mut [], &[]);
         let mut few = [[0.0, 0.0, 0.0], [f32::NAN, 1.0, 0.0]];
