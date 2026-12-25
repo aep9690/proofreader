@@ -1,0 +1,142 @@
+from pathlib import Path
+
+import numpy as np
+import pytest
+from proofreader_core import Bowl
+from test_dough import COUNTER_Y, View, camera, write_sweep
+
+from proofreader_analysis.bowl import load_bowl
+from proofreader_analysis.cli import volume_main
+from proofreader_analysis.dough import measure_dough
+from proofreader_analysis.recording import load_recording
+
+# A made-up bowl: a cone, 13 cm wide inside at the bottom and 24 cm at the rim.
+BOTTOM_R, RIM_R, DEPTH, BASE = 0.065, 0.12, 0.1, 0.004
+SLOPE = (RIM_R - BOTTOM_R) / DEPTH
+# Dough filling it to 5 cm, with a 3 cm dome on top.
+FILL, DOME = 0.05, 0.03
+
+
+def water(depth: float) -> float:
+    """Return the volume of water this deep, m³."""
+    r = BOTTOM_R + SLOPE * depth
+    return np.pi * depth / 3 * (BOTTOM_R**2 + BOTTOM_R * r + r**2)
+
+
+DOUGH_R = BOTTOM_R + SLOPE * FILL
+TRUTH = water(FILL) + np.pi * DOUGH_R**2 * DOME / 2
+
+
+def in_bowl(angle: float, dough: bool) -> View:
+    """Draw dough in the bowl, by stepping along every ray until something is hit."""
+    eye, quat, ray = camera(angle)
+    eye_up = eye[1] - COUNTER_Y
+    t = np.full(ray.shape[:2], np.inf)
+    on_dough = np.zeros(t.shape, bool)
+    for s in np.arange(0.9, 0.1, -0.001):
+        y = eye_up + s * ray[..., 1]
+        r = np.hypot(eye[0] + s * ray[..., 0], eye[2] + s * ray[..., 2])
+        inside = BOTTOM_R + SLOPE * (y - BASE)
+        wall = (y < BASE + DEPTH) & (r > inside) & (r < inside + 0.003)
+        floor = (y < BASE) & (r < BOTTOM_R + 0.003)
+        top = BASE + FILL + DOME * (1 - (r / DOUGH_R) ** 2)
+        filled = dough & (r < inside) & (r < DOUGH_R) & (y < top) & (y > BASE)
+        hit = (y < 0) | wall | floor | filled
+        t = np.where(hit, s, t)
+        on_dough = np.where(hit, filled & ~wall, on_dough)
+    random = np.random.default_rng(int(angle * 100))
+    grey = random.integers(70, 180, (*t.shape, 1))
+    rgb = np.where(on_dough[..., None], np.array([220, 185, 135]), grey).astype(np.uint8)
+    noisy = 1000 * t + random.normal(0, 3, t.shape)
+    return np.where(np.isfinite(t), noisy, 0).round().astype("<u2"), rgb, eye, quat
+
+
+def write_bowl(path: Path, extra: str = "") -> Path:
+    steps = []
+    for grams in (250, 500, 750, 1000, 1500, 2000, 2500):
+        depths = np.linspace(0, DEPTH, 1001)
+        mm = 1000 * float(np.interp(grams / 1e6, [water(d) for d in depths], depths))
+        steps.append(f"[{grams}, {mm:.0f}]")
+    sizes = f"rim_width_mm = {2000 * RIM_R}\nbase_height_mm = {1000 * BASE}\n"
+    path.write_text(f"{sizes}water_g_mm = [{', '.join(steps)}]\n{extra}", encoding="utf-8")
+    return path
+
+
+def test_from_recording_to_dough_in_a_bowl(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = write_sweep(tmp_path / "rec", draw=in_bowl)
+    bowl_file = write_bowl(tmp_path / "bowl.toml")
+    bowl = load_bowl(bowl_file)
+    dough = measure_dough(load_recording(root), bowl)
+    inside = bowl.dough_volume(dough)
+    print(f"{TRUTH * 1000:.3f} L, counter {dough.volume_m3 * 1000:.3f}, {inside.volume_m3 * 1000}")
+    assert dough.volume_m3 > 1.25 * TRUTH
+    assert inside.volume_m3 == pytest.approx(TRUTH, rel=0.08)
+    assert inside.range_m3[0] <= inside.volume_m3 <= inside.range_m3[1]
+    assert np.hypot(*inside.centre) < 0.01
+    capsys.readouterr()
+
+    # Without the bowl, dough this high above the counter looks like a mistake.
+    assert volume_main([str(root)]) == 1
+    assert "could not find the counter" in capsys.readouterr().out
+    assert volume_main([str(root), "--bowl", str(bowl_file)]) == 0
+    out = capsys.readouterr().out
+    assert "in the bowl: " in out
+    assert "hint" not in out
+
+    # In a much wider bowl the same dough is nowhere at the wall.
+    wide = tmp_path / "wide.toml"
+    wide.write_text(
+        "rim_width_mm = 400\nbase_width_mm = 300\ndepth_mm = 100\nbase_height_mm = 4\n",
+        encoding="utf-8",
+    )
+    assert volume_main([str(root), "--bowl", str(wide)]) == 0
+    assert "hint: 0%" in capsys.readouterr().out
+
+
+def test_water_and_ruler_files_agree(tmp_path: Path) -> None:
+    by_water = load_bowl(write_bowl(tmp_path / "water.toml", f"depth_mm = {1000 * DEPTH}\n"))
+    ruler = tmp_path / "ruler.toml"
+    ruler.write_text(
+        "rim_width_mm = 240\nbase_width_mm = 130\ndepth_mm = 100\nbase_height_mm = 4\n",
+        encoding="utf-8",
+    )
+    by_ruler = load_bowl(ruler)
+    assert isinstance(by_ruler, Bowl)
+    for height in (0.0, 0.05, 0.1):
+        assert by_water.radius_at(height) == pytest.approx(by_ruler.radius_at(height), abs=0.01)
+    assert by_water.volume_to(0.1) == pytest.approx(water(0.1), rel=0.02)
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("rim_width_mm = 240", "missing: base_height_mm, base_width_mm, depth_mm"),
+        ("rim_width = 240", "unknown: rim_width"),
+        ("rim_width_mm = '24 cm'\nbase_height_mm = 4\nwater_g_mm = []", "must be a number"),
+        ("rim_width_mm = 240\nbase_height_mm = 4\nwater_g_mm = [250, 20]", "must be a list"),
+        ("rim_width_mm = 240\nbase_height_mm = 4\nwater_g_mm = [[250, 20]]", "at least 3"),
+        ("rim_width_mm = ", "Invalid value"),
+    ],
+)
+def test_says_what_is_wrong_with_a_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str, message: str
+) -> None:
+    path = tmp_path / "bowl.toml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        load_bowl(path)
+    assert volume_main([str(tmp_path), "--bowl", str(path)]) == 1
+    assert message in capsys.readouterr().out
+
+
+def test_wrong_bowl_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = write_sweep(tmp_path / "rec")
+    small = tmp_path / "bowl.toml"
+    small.write_text(
+        "rim_width_mm = 100\nbase_width_mm = 60\ndepth_mm = 50\nbase_height_mm = 3\n",
+        encoding="utf-8",
+    )
+    assert volume_main([str(root), "--bowl", str(small)]) == 1
+    assert "doesn't fit in this bowl" in capsys.readouterr().out

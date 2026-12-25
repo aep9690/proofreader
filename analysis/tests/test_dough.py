@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -12,8 +13,8 @@ COUNTER_Y = -0.4
 RADIUS, TOP = 0.09, 0.07
 
 
-def render(angle: float, dough: bool) -> tuple[np.ndarray, np.ndarray, list[float], list[float]]:
-    """Return depth, photo, position and quaternion for a camera circling half an ellipsoid."""
+def camera(angle: float) -> tuple[list[float], list[float], np.ndarray]:
+    """Return position, quaternion and a ray per pixel for a camera circling the dough."""
     down = np.radians(50)
     sy, cy = np.sin(angle / 2), np.cos(angle / 2)
     sx, cx = np.sin(-down / 2), np.cos(-down / 2)
@@ -29,6 +30,15 @@ def render(angle: float, dough: bool) -> tuple[np.ndarray, np.ndarray, list[floa
     )
     v, u = np.mgrid[:90, :160]
     ray = np.stack([(u - 79.5) / 120, -(v - 44.5) / 120, -np.ones(u.shape)], -1) @ turn.T
+    return eye, quat, ray
+
+
+type View = tuple[np.ndarray, np.ndarray, list[float], list[float]]
+
+
+def render(angle: float, dough: bool) -> View:
+    """Return depth, photo, position and quaternion for half an ellipsoid on the counter."""
+    eye, quat, ray = camera(angle)
     t = (COUNTER_Y - eye[1]) / ray[..., 1]
     scale = np.array([RADIUS, TOP, RADIUS])
     a, b = ray / scale, (np.array(eye) - [0, COUNTER_Y, 0]) / scale
@@ -42,7 +52,13 @@ def render(angle: float, dough: bool) -> tuple[np.ndarray, np.ndarray, list[floa
     return depth, rgb, eye, quat
 
 
-def write_sweep(root: Path, *, dough: bool = True, tap: str = ",,") -> Path:
+def write_sweep(
+    root: Path,
+    *,
+    dough: bool = True,
+    tap: str = ",,",
+    draw: Callable[[float, bool], View] = render,
+) -> Path:
     root.mkdir()
     (root / "meta.json").write_text(
         '{"format_version": 4, "depth_width": 160, "depth_height": 90}', encoding="utf-8"
@@ -50,7 +66,7 @@ def write_sweep(root: Path, *, dough: bool = True, tap: str = ",,") -> Path:
     rows, depths = [",".join(FRAME_COLUMNS)], []
     k = "120,120,79.5,44.5,160,90"
     for i in range(16):
-        depth, rgb, eye, quat = render(i * 0.39, dough)
+        depth, rgb, eye, quat = draw(i * 0.39, dough)
         depths.append(depth)
         jpeg = simplejpeg.encode_jpeg(np.ascontiguousarray(rgb), quality=95, colorspace="RGB")
         (root / f"snap-{i:06d}.jpg").write_bytes(jpeg)

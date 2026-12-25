@@ -15,6 +15,7 @@
 use std::ops::{Range, RangeInclusive};
 
 use crate::align::align_heights;
+use crate::bowl::Bowl;
 use crate::geometry::{Projector, depth_to_world_points, solve3};
 use crate::grid::Grid;
 use crate::outline::{DoughMask, dough_mask};
@@ -51,7 +52,7 @@ const MIN_PHOTOS: u16 = 3;
 const VOXEL_M: f32 = 0.006;
 const VOXEL_POINTS: u32 = 3;
 /// Height-map squares, and points needed to trust one.
-const CELL_M: f32 = 0.005;
+pub(crate) const CELL_M: f32 = 0.005;
 const CELL_POINTS: usize = 4;
 /// Fewer dough points than this can't be measured.
 const MIN_DOUGH_POINTS: usize = 200;
@@ -165,15 +166,30 @@ impl DoughScan {
     /// # Errors
     /// [`CoreError::NoCounter`] or [`CoreError::NoDough`] if either can't be found.
     pub fn measure(&self) -> Result<DoughVolume, CoreError> {
+        self.measure_with_gap(MAX_GAP_M)
+    }
+
+    /// As [`Self::measure`], still from the dough's top down to the counter, but for dough that
+    /// may stay well above the counter because it is in `bowl`. [`Bowl::dough_volume`] takes the
+    /// space under it off.
+    ///
+    /// # Errors
+    /// As [`Self::measure`].
+    pub fn measure_in(&self, bowl: &Bowl) -> Result<DoughVolume, CoreError> {
+        #[allow(clippy::cast_possible_truncation)] // metres; f32 is plenty
+        self.measure_with_gap(MAX_GAP_M + bowl.rim_height() as f32)
+    }
+
+    fn measure_with_gap(&self, max_gap_m: f32) -> Result<DoughVolume, CoreError> {
         let voters: Vec<(Projector, &DoughMask)> = self
             .photos
             .iter()
             .map(|(camera, mask)| Ok((camera.projector()?, mask)))
             .collect::<Result<_, CoreError>>()?;
-        let mut whole = self.measure_part(0..self.ends.len(), &voters)?;
+        let mut whole = self.measure_part(0..self.ends.len(), &voters, max_gap_m)?;
         let middle = self.ends.len() / 2;
         let half = |images| {
-            let part = self.measure_part(images, &voters);
+            let part = self.measure_part(images, &voters, max_gap_m);
             part.map_or(0.0, |v| v.volume_m3)
         };
         whole.half_volumes_m3 = [half(0..middle), half(middle..self.ends.len())];
@@ -185,6 +201,7 @@ impl DoughScan {
         &self,
         images: Range<usize>,
         voters: &[(Projector, &DoughMask)],
+        max_gap_m: f32,
     ) -> Result<DoughVolume, CoreError> {
         let before = |image: usize| {
             let last = image.checked_sub(1).and_then(|i| self.ends.get(i));
@@ -222,7 +239,7 @@ impl DoughScan {
 
         let mut heights: Vec<f32> = points.iter().map(|p| p[1]).collect();
         let low = heights.len() / 20;
-        if *heights.select_nth_unstable_by(low, f32::total_cmp).1 > MAX_GAP_M {
+        if *heights.select_nth_unstable_by(low, f32::total_cmp).1 > max_gap_m {
             return Err(CoreError::NoCounter);
         }
         let map = HeightMap::new(&points, spot).ok_or(CoreError::NoDough)?;
@@ -433,19 +450,19 @@ fn cluster_at(points: &[[f32; 3]], spot: [f32; 3]) -> Vec<[f32; 3]> {
 }
 
 /// Dough height in each square of the counter; `None` outside the dough.
-struct HeightMap {
-    cells: Vec<Option<f32>>,
+pub(crate) struct HeightMap {
+    pub(crate) cells: Vec<Option<f32>>,
     /// Share of the footprint that was filled in.
     filled: f64,
 }
 
 impl HeightMap {
     /// Squares each way: 56 cm.
-    const N: usize = 112;
+    pub(crate) const N: usize = 112;
 
     /// From points as (x, height, z). `None` if no square has enough points.
     #[allow(clippy::cast_precision_loss)] // at most N² squares
-    fn new(points: &[[f32; 3]], spot: [f32; 3]) -> Option<Self> {
+    pub(crate) fn new(points: &[[f32; 3]], spot: [f32; 3]) -> Option<Self> {
         let grid = Grid {
             w: Self::N,
             h: Self::N,
@@ -497,13 +514,13 @@ impl HeightMap {
         })
     }
 
-    fn volume(&self) -> f64 {
+    pub(crate) fn volume(&self) -> f64 {
         let sum: f64 = self.cells.iter().flatten().map(|&h| f64::from(h)).sum();
         sum * f64::from(CELL_M).powi(2)
     }
 
     #[allow(clippy::cast_precision_loss)] // at most N² squares
-    fn area(&self) -> f64 {
+    pub(crate) fn area(&self) -> f64 {
         self.cells.iter().flatten().count() as f64 * f64::from(CELL_M).powi(2)
     }
 }

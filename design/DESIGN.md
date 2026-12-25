@@ -59,6 +59,7 @@ See `flow/screen-flow.md` for the full diagram. Numbered screens in `screens/png
   - **Type its sizes** from a ruler: rim width, depth, base width.
   - **Scan it empty.** May fail on shiny steel or glass.
   - **Pick a saved bowl.**
+  Dough that doesn't reach the wall yet has hidden air under its edge. That is estimated, and shown as a range.
 - Without a bowl's shape, and for **free-form dough**, the counter around it is the reference surface. In a bowl that counts the gap under the dough as dough.
 - **Two scans at the start**, because every later rise is relative to the starting volume. One scan is off by about 8 % on average (estimated from only two pairs of scans, 2026-12-24).
 - **Dough weight** is a cross-check on the starting volume: fresh dough holds little gas, so weight divided by its density gives the volume. The density still has to be measured (issue #37). In a bowl this only works once the bowl's shape is known (issue #28), because without it a scan also counts the gap under the dough.

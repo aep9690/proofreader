@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from proofreader_analysis.bowl import load_bowl
 from proofreader_analysis.dough import measure_dough
 from proofreader_analysis.ply import write_ply
 from proofreader_analysis.recording import load_recording, recording_points
@@ -57,12 +58,22 @@ def volume_main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("recordings", type=Path, nargs="+", help="recording folders")
     parser.add_argument("--ply", type=Path, help="folder to save the dough's points in (mm, z up)")
+    parser.add_argument(
+        "--bowl",
+        type=Path,
+        help="file with the bowl's sizes, to leave out the space under the dough",
+    )
     args = parser.parse_args(argv)
 
+    try:
+        bowl = None if args.bowl is None else load_bowl(args.bowl)
+    except (OSError, ValueError) as e:
+        print(f"{args.bowl}: {e}")
+        return 1
     failed = False
     for folder in args.recordings:
         try:
-            dough = measure_dough(load_recording(folder))
+            dough = measure_dough(load_recording(folder), bowl)
         except (OSError, ValueError) as e:
             print(f"{folder.name}: {e}")
             failed = True
@@ -74,6 +85,25 @@ def volume_main(argv: list[str] | None = None) -> int:
         )
         if abs(first - second) > 0.25 * dough.volume_m3 * 1000:
             print("  warning: the two halves of the sweep disagree, so don't trust this volume")
+        if bowl is not None:
+            try:
+                inside = bowl.dough_volume(dough)
+            except ValueError as e:
+                print(f"  in the bowl: {e}")
+                failed = True
+            else:
+                low, high = (v * 1000 for v in inside.range_m3)
+                print(
+                    f"  in the bowl: {inside.volume_m3 * 1000:.2f} L ({low:.2f} to {high:.2f}, "
+                    f"as the air under its edge is hidden), "
+                    f"{inside.touching:.0%} of the edge at the wall"
+                )
+                if inside.touching == 0:
+                    print(
+                        "  hint: 0% is normal for freshly shaped dough. If this dough does reach "
+                        "the wall, check the counter and base_height_mm: 2 cm off changes the "
+                        "volume by up to 45%"
+                    )
         if args.ply is not None:
             args.ply.mkdir(parents=True, exist_ok=True)
             x, height, z = np.frombuffer(dough.points, dtype="<f4").reshape(-1, 3).T

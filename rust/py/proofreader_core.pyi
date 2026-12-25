@@ -103,8 +103,60 @@ class DoughScan:
     ) -> bool:
         """Add a uint8 RGB photo. Returns whether the dough was found in it."""
 
-    def measure(self) -> DoughVolume:
-        """Raises ValueError if the counter or the dough can't be found."""
+    def measure(self, bowl: Bowl | None = None) -> DoughVolume:
+        """Measure from the dough's top down to the counter.
+
+        A bowl only allows dough higher above the counter; Bowl.dough_volume takes off the space
+        under it. Raises ValueError if the counter or the dough can't be found.
+        """
+
+@final
+class BowlVolume:
+    @property
+    def volume_m3(self) -> float: ...
+    @property
+    def range_m3(self) -> tuple[float, float]:
+        """Least and most it can reasonably be, as the air under the dough's edge is hidden."""
+    @property
+    def centre(self) -> tuple[float, float]:
+        """World x, z of the bowl's centre that was used."""
+    @property
+    def touching(self) -> float:
+        """Share of the dough's edge that is at the bowl's wall (0 to 1)."""
+
+@final
+class Bowl:
+    """The inside of a round bowl standing on the counter. Sizes in metres."""
+
+    @staticmethod
+    def from_water(
+        steps: list[tuple[float, float]],
+        rim_width_m: float,
+        base_height_m: float,
+        depth_m: float | None = None,
+    ) -> Bowl:
+        """From (grams of water so far, its depth). Raises ValueError if no round bowl fits."""
+
+    @staticmethod
+    def from_ruler(
+        rim_width_m: float, base_width_m: float, depth_m: float, base_height_m: float
+    ) -> Bowl:
+        """From sizes only; the wall's curve is a guess. Raises ValueError."""
+
+    def radius_at(self, height_m: float) -> float:
+        """Inside radius at a height above the bowl's bottom."""
+
+    def volume_to(self, height_m: float) -> float:
+        """Volume (m³) inside the bowl up to a height above its bottom."""
+
+    def dough_volume(
+        self, dough: DoughVolume, centre: tuple[float, float] | None = None
+    ) -> BowlVolume:
+        """Take the bowl and the air under the dough off a scanned volume.
+
+        Without a centre (world x, z), the bowl is taken to be centred on the dough. Raises
+        ValueError if the dough can't lie in this bowl.
+        """
 
 type _Likely = tuple[float, float, float]
 """10th percentile, median, 90th percentile."""

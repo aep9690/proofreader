@@ -165,14 +165,110 @@ fn is_tracking_jump(distance_m: f32, dt_s: f32) -> bool {
 struct DoughScan(core_algos::DoughScan);
 
 /// Result of `DoughScan.measure`.
+#[pyclass(frozen, module = "proofreader_core")]
+struct DoughVolume(core_algos::DoughVolume);
+
+#[pymethods]
+impl DoughVolume {
+    #[getter]
+    fn volume_m3(&self) -> f64 {
+        self.0.volume_m3
+    }
+
+    #[getter]
+    fn half_volumes_m3(&self) -> (f64, f64) {
+        self.0.half_volumes_m3.into()
+    }
+
+    #[getter]
+    fn footprint_m2(&self) -> f64 {
+        self.0.footprint_m2
+    }
+
+    #[getter]
+    fn height_m(&self) -> f64 {
+        self.0.height_m
+    }
+
+    #[getter]
+    fn filled(&self) -> f64 {
+        self.0.filled
+    }
+
+    #[getter]
+    fn points<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        let values = self.0.points.iter().flatten();
+        let bytes: Vec<u8> = values.flat_map(|x| x.to_le_bytes()).collect();
+        PyBytes::new(py, &bytes)
+    }
+}
+
+/// The inside of a round bowl standing on the counter.
+#[pyclass(frozen, module = "proofreader_core")]
+struct Bowl(core_algos::Bowl);
+
+/// Result of `Bowl.dough_volume`.
 #[pyclass(frozen, get_all, module = "proofreader_core")]
-struct DoughVolume {
+struct BowlVolume {
     volume_m3: f64,
-    half_volumes_m3: (f64, f64),
-    footprint_m2: f64,
-    height_m: f64,
-    filled: f64,
-    points: Py<PyBytes>,
+    range_m3: (f64, f64),
+    centre: (f32, f32),
+    touching: f64,
+}
+
+#[pymethods]
+impl Bowl {
+    #[staticmethod]
+    #[pyo3(signature = (steps, rim_width_m, base_height_m, depth_m=None))]
+    #[allow(clippy::needless_pass_by_value)] // PyO3 converts the list to an owned Vec
+    fn from_water(
+        steps: Vec<(f64, f64)>,
+        rim_width_m: f64,
+        base_height_m: f64,
+        depth_m: Option<f64>,
+    ) -> PyResult<Self> {
+        let step = |&(grams, depth_m): &(f64, f64)| core_algos::WaterStep { grams, depth_m };
+        let steps: Vec<_> = steps.iter().map(step).collect();
+        core_algos::Bowl::from_water(&steps, rim_width_m, depth_m, base_height_m)
+            .map(Self)
+            .map_err(to_py_err)
+    }
+
+    #[staticmethod]
+    fn from_ruler(
+        rim_width_m: f64,
+        base_width_m: f64,
+        depth_m: f64,
+        base_height_m: f64,
+    ) -> PyResult<Self> {
+        core_algos::Bowl::from_ruler(rim_width_m, base_width_m, depth_m, base_height_m)
+            .map(Self)
+            .map_err(to_py_err)
+    }
+
+    fn radius_at(&self, height_m: f64) -> f64 {
+        self.0.radius_at(height_m)
+    }
+
+    fn volume_to(&self, height_m: f64) -> f64 {
+        self.0.volume_to(height_m)
+    }
+
+    #[pyo3(signature = (dough, centre=None))]
+    fn dough_volume(
+        &self,
+        dough: &DoughVolume,
+        centre: Option<(f32, f32)>,
+    ) -> PyResult<BowlVolume> {
+        let centre = centre.map(|(x, z)| [x, z]);
+        let v = self.0.dough_volume(&dough.0, centre).map_err(to_py_err)?;
+        Ok(BowlVolume {
+            volume_m3: v.volume_m3,
+            range_m3: v.range_m3.into(),
+            centre: v.centre.into(),
+            touching: v.touching,
+        })
+    }
 }
 
 #[pymethods]
@@ -215,23 +311,13 @@ impl DoughScan {
             .map_err(to_py_err)
     }
 
-    fn measure(&self, py: Python<'_>) -> PyResult<DoughVolume> {
-        let v = self.0.measure().map_err(to_py_err)?;
-        let [first, second] = v.half_volumes_m3;
-        let bytes: Vec<u8> = v
-            .points
-            .iter()
-            .flatten()
-            .flat_map(|x| x.to_le_bytes())
-            .collect();
-        Ok(DoughVolume {
-            volume_m3: v.volume_m3,
-            half_volumes_m3: (first, second),
-            footprint_m2: v.footprint_m2,
-            height_m: v.height_m,
-            filled: v.filled,
-            points: PyBytes::new(py, &bytes).unbind(),
-        })
+    #[pyo3(signature = (bowl=None))]
+    fn measure(&self, bowl: Option<&Bowl>) -> PyResult<DoughVolume> {
+        let volume = match bowl {
+            Some(bowl) => self.0.measure_in(&bowl.0),
+            None => self.0.measure(),
+        };
+        volume.map(DoughVolume).map_err(to_py_err)
     }
 }
 
@@ -316,5 +402,7 @@ fn py_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(estimate_rise, m)?)?;
     m.add_class::<RiseEstimate>()?;
     m.add_class::<DoughVolume>()?;
+    m.add_class::<Bowl>()?;
+    m.add_class::<BowlVolume>()?;
     Ok(())
 }
