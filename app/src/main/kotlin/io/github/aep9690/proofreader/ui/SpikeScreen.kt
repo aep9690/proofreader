@@ -290,8 +290,7 @@ private class Capture(
                 if (failure == null) {
                     report(TestEvent.ReadySaved)
                 } else {
-                    putBack()
-                    storageProblem = "Could not save: ${failure.message}"
+                    storageProblem = saveProblem("Could not save", failure, lost = !putBack())
                 }
                 refresh()
             }
@@ -385,7 +384,7 @@ private class Capture(
                     cleared = cleared,
                 ),
             )
-            writer.error?.let { storageProblem = "Recording may be incomplete: ${it.message}" }
+            writer.error?.let { storageProblem = saveProblem("Recording may be incomplete", it, lost = cleared) }
             refresh()
         }
     }

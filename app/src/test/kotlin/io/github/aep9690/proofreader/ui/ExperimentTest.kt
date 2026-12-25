@@ -17,14 +17,37 @@ class ExperimentTest {
         )
     }
 
+    /** Ticks are saved with these. */
+    @Test
+    fun stepIdsAreStable() {
+        val ids = Experiment.entries.map { test -> test.steps.joinToString(" ") { it.id } }
+        val expected =
+            listOf(
+                "ring hide_depth fields record sideways dark_mode quick_restart ready leave not_kept " +
+                    "not_kept_recording keep_again delete_recordings",
+                "measure lay record",
+                "scan ruler scale first_water more_water rim_width inside_depth bottom_height send_numbers",
+                "tape side_1 turn side_2 full",
+                "weigh start rising ready done counter outcome",
+            )
+        assertEquals(expected, ids)
+    }
+
     @Test
     fun phoneCheck() =
         with(Walk(Experiment.PHONE_CHECK)) {
             tap()
             record(seconds = 10)
+            // Sideways and dark mode, then a quick restart.
+            tap()
+            record(seconds = 40)
+            record(seconds = 0)
+            record(seconds = 5)
+            assertEquals("", problem(4))
+            assertNull(todo.unmatched)
             ready()
             todo.report(TestEvent.CameraBack)
-            assertEquals(listOf(4, 5, 6), ticked())
+            assertEquals(listOf(4, 8, 9), ticked())
         }
 
     @Test
@@ -205,24 +228,28 @@ class ExperimentTest {
         val byPhone = Progress(passes = 2)
         assertTrue(byPhone.isTicked(step))
         assertEquals(Progress(), byPhone.toggled(step))
-        assertFalse(Progress().isTicked(Step("no check")))
+        assertFalse(Progress().isTicked(Step("id", "no check")))
     }
 
     @Test
     fun progressIsRemembered() {
         val steps = listOf(Progress(), Progress(passes = 2, problem = "x"), Progress(passes = 1, byHand = true))
-        assertEquals("0,2,1h", Progress.save(steps))
-        assertEquals(
-            listOf(Progress(), Progress(2), Progress(1, byHand = true), Progress()),
-            Progress.load("0,2,1h", 4),
-        )
-        assertEquals(listOf(Progress(), Progress()), Progress.load("x,-3,7", 2))
+        val abc = listOf("a", "b", "c").map { Step(it, "") }
+        val saved = Progress.save(abc, steps)
+        assertEquals("a:0,b:2,c:1h", saved)
+        assertEquals(listOf(Progress(), Progress(2), Progress(1, byHand = true)), Progress.load(saved, abc))
+        // Steps moved, one new and one gone.
+        val changed = listOf("c", "new", "b").map { Step(it, "") }
+        assertEquals(listOf(Progress(1, byHand = true), Progress(), Progress(2)), Progress.load(saved, changed))
+        assertEquals(listOf(Progress(), Progress(), Progress()), Progress.load("a:x,b:-3,7", abc))
+        assertEquals(listOf(Progress(), Progress(), Progress()), Progress.load(null, abc, listOf("a", "b")))
     }
 
     @Test
     fun opensAtTheStepInProgress() {
-        fun current(saved: String) =
-            currentStep(Experiment.FULL_RISE.steps, Progress.load(saved, Experiment.FULL_RISE.steps.size))
+        val rise = Experiment.FULL_RISE
+
+        fun current(saved: String) = currentStep(rise.steps, Progress.load(saved, rise.steps, rise.oldStepOrder))
         assertNull(current(""))
         assertNull(current("0h,2,3,1,2,1,0h"))
         assertEquals(1, current("0h"))
