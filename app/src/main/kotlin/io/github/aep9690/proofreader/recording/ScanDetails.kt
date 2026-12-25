@@ -18,6 +18,8 @@ data class ScanDetails(
     val notes: String = "",
     val doughWeightG: Double? = null,
     val temperatures: Temperatures = Temperatures(),
+    /** Id of the experiment on the To do screen it belongs to; null if none. */
+    val experiment: String? = null,
 )
 
 /** Measured temperatures, °C; null if not measured. */
@@ -35,6 +37,7 @@ data class ReadyMark(
     val notes: String,
     val doughWeightG: Double?,
     val temperatures: Temperatures,
+    val experiment: String? = null,
 )
 
 /** Reads the number fields of the capture screen. */

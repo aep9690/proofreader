@@ -35,6 +35,7 @@ class RecordingWriter private constructor(
     private val queue = Channel<FrameRecord>(capacity = QUEUE_FRAMES)
     private val written = AtomicInteger(0)
     private val dropped = AtomicInteger(0)
+    val coverage = Coverage(System.nanoTime())
 
     @Volatile var error: Throwable? = null
         private set
@@ -92,7 +93,7 @@ class RecordingWriter private constructor(
         // A frame of another size would corrupt the files.
         val fits = frame.depth.size == meta.depthWidth * meta.depthHeight * DEPTH_BYTES
         val ok = fits && error == null && queue.trySend(frame).isSuccess
-        if (!ok) dropped.incrementAndGet()
+        if (ok) coverage.frame(System.nanoTime(), marked = frame.dough != null) else dropped.incrementAndGet()
         return ok
     }
 
@@ -102,6 +103,7 @@ class RecordingWriter private constructor(
      * Check [error] afterwards: the files are kept and made visible even if writing failed.
      */
     suspend fun finish(details: ScanDetails = meta.details) {
+        coverage.stop(System.nanoTime())
         queue.close()
         drainJob.join()
         withContext(Dispatchers.IO) {

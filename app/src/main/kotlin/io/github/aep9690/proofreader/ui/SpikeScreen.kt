@@ -2,9 +2,11 @@ package io.github.aep9690.proofreader.ui
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.pm.PackageManager
 import android.opengl.GLSurfaceView
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,7 +48,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,6 +77,9 @@ import io.github.aep9690.proofreader.recording.writeWhole
 import io.github.aep9690.proofreader.sensors.Barometer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -107,40 +115,46 @@ fun SpikeScreen(
     }
     val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasCamera = it }
     LaunchedEffect(Unit) { if (!hasCamera) askCamera.launch(Manifest.permission.CAMERA) }
+    val app = context.applicationContext as ProofreaderApp
+    val todo = app.todo
+    LaunchedEffect(Unit) { todo.load { app.getSharedPreferences("todo", Context.MODE_PRIVATE) } }
+    var screen by rememberSaveable(stateSaver = Screen.Saver) { mutableStateOf(Screen.Scan) }
+    val focus = LocalFocusManager.current
+    LaunchedEffect(screen) { focus.clearFocus() } // closes the keyboard
+    BackHandler(enabled = screen != Screen.Scan) { screen.parent?.let { screen = it } }
 
-    Column(
+    Box(
         modifier
             .fillMaxSize()
-            .background(Black)
-            .safeDrawingPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .background(Black),
     ) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            BasicText("Proofreader", style = TextStyle(color = White, fontSize = 24.sp))
-            Spacer(Modifier.padding(start = 12.dp))
-            BasicText(coreLabel(core), style = TextStyle(color = Secondary, fontSize = 12.sp))
+        // Keeps running while covered: closing it would end a recording and make the camera find
+        // its bearings again. A screen reader mustn't find it then.
+        val covered = if (screen == Screen.Scan) Modifier else Modifier.clearAndSetSemantics {}
+        Column(
+            covered
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+        ) {
+            ScanHeader(core, onSettings = { screen = Screen.Settings })
+            Spacer(Modifier.height(8.dp))
+            if (hasCamera) {
+                RunningExperiment(todo, onShow = { screen = Screen.Test(it) })
+                DepthCapture(todo.form, todo::report, Modifier.fillMaxSize())
+            } else {
+                BasicText(
+                    "Proofreader needs the camera to measure dough. Tap to allow.",
+                    Modifier
+                        .padding(vertical = 24.dp)
+                        .clickable(role = Role.Button) { askCamera.launch(Manifest.permission.CAMERA) },
+                    style = TextStyle(color = Accent, fontSize = 16.sp),
+                )
+            }
         }
-        Spacer(Modifier.height(12.dp))
-        if (hasCamera) {
-            DepthCapture(Modifier.fillMaxSize())
-        } else {
-            BasicText(
-                "Proofreader needs the camera to measure dough. Tap to allow.",
-                Modifier
-                    .padding(vertical = 24.dp)
-                    .clickable(role = Role.Button) { askCamera.launch(Manifest.permission.CAMERA) },
-                style = TextStyle(color = Accent, fontSize = 16.sp),
-            )
-        }
+        Covers(screen, todo, core, onShow = { screen = it })
     }
 }
-
-private fun coreLabel(core: CoreStatus): String =
-    when (core) {
-        CoreStatus.Loading -> "core loading…"
-        is CoreStatus.Ready -> "core ${core.version} · app ${BuildConfig.VERSION_NAME}"
-        is CoreStatus.Failed -> "core failed: ${core.message}"
-    }
 
 /**
  * Recording state and actions for [DepthCapture]. Plain class (not a composable) so the
@@ -149,6 +163,8 @@ private fun coreLabel(core: CoreStatus): String =
 private class Capture(
     private val activity: Activity,
     private val uiScope: CoroutineScope,
+    val form: ScanForm,
+    private val report: (TestEvent) -> Unit,
 ) {
     private val appScope = (activity.application as ProofreaderApp).appScope
     val controller = ArController(activity)
@@ -164,16 +180,20 @@ private class Capture(
     private var storageProblem by mutableStateOf<String?>(null)
     val problem: String? get() = cameraProblem ?: storageProblem
     val cameraWorks: Boolean get() = cameraProblem == null
-    val form = ScanForm()
-    var recording by mutableStateOf(false)
-        private set
+    var recording: Boolean
+        get() = form.recording
+        private set(value) {
+            form.recording = value
+        }
     private var savingReady by mutableStateOf(false)
     val canMarkReady: Boolean get() = !recording && !savingReady
     var showDepth by mutableStateOf(true)
         private set
 
-    /** Counts starts, so files created late are matched to the recording they belong to. */
-    private var generation = 0
+    /** Waits for depth after the app was left while depth worked. */
+    private var backJob: Job? = null
+    private var hadDepth = false
+
     var saved by mutableStateOf(emptyList<RecordingSummary>())
         private set
 
@@ -184,6 +204,15 @@ private class Capture(
             when (val outcome = controller.resume()) {
                 is ArController.Outcome.Ready -> {
                     renderer.session = outcome.session
+                    if (hadDepth) {
+                        backJob =
+                            uiScope.launch {
+                                // The first value is from before the app was left. hasDepth stays true
+                                // without new depth; the distance doesn't.
+                                renderer.status.drop(1).first { it.distanceMm != null }
+                                report(TestEvent.CameraBack)
+                            }
+                    }
                     glView.onResume()
                     null
                 }
@@ -197,6 +226,8 @@ private class Capture(
 
     /** Lifecycle ON_PAUSE: stops recording and the camera. */
     fun pause() {
+        backJob?.cancel()
+        hadDepth = renderer.status.value.hasDepth
         stop()
         glView.onPause() // waits for the GL thread, so the session is no longer in use
         barometer.stop()
@@ -254,7 +285,9 @@ private class Capture(
                 }
             withContext(Dispatchers.Main) {
                 savingReady = false
-                if (failure != null) {
+                if (failure == null) {
+                    report(TestEvent.ReadySaved)
+                } else {
                     putBack()
                     storageProblem = "Could not save: ${failure.message}"
                 }
@@ -300,7 +333,7 @@ private class Capture(
                 } else {
                     // Stopped while the files were being created: close them straight away.
                     val final = form.details(form.scanType ?: type)
-                    appScope.launch { finish(writer, final) }
+                    appScope.launch { finish(writer, final, ArStatus(), cleared = false) }
                 }
             }
         }
@@ -317,13 +350,15 @@ private class Capture(
     fun stop() {
         recording = false
         val writer = renderer.writer ?: return
+        val last = renderer.status.value
         renderer.writer = null
         renderer.dough.clear()
         val final = form.scanType?.let(form::details) ?: writer.startDetails
         // After a storage error they were not saved, so they stay on screen.
-        if (writer.error == null) form.clearMomentary()
+        val cleared = writer.error == null
+        if (cleared) form.clearMomentary()
         // App scope: the files are closed even if this screen is gone by then.
-        appScope.launch { finish(writer, final) }
+        appScope.launch { finish(writer, final, last, cleared) }
     }
 
     fun delete(r: RecordingSummary) {
@@ -336,9 +371,24 @@ private class Capture(
     private suspend fun finish(
         writer: RecordingWriter,
         details: ScanDetails,
+        last: ArStatus,
+        cleared: Boolean,
     ) {
         writer.finish(details)
         withContext(Dispatchers.Main) {
+            report(
+                TestEvent.Recorded(
+                    details = details,
+                    seconds = last.recordingSeconds,
+                    frames = writer.framesWritten,
+                    dropped = writer.framesDropped,
+                    jumped = last.jumped,
+                    markedFrames = writer.coverage.markedFrames,
+                    longestGapS = writer.coverage.longestGapS,
+                    saved = writer.error == null,
+                    cleared = cleared,
+                ),
+            )
             writer.error?.let { storageProblem = "Recording may be incomplete: ${it.message}" }
             refresh()
         }
@@ -349,6 +399,12 @@ private class Capture(
         val recoverOnce = Mutex()
         var recovered = false
         private var lastName = ""
+
+        /**
+         * Counts starts, so files created late are matched to the recording they belong to. Shared,
+         * because the form is: the activity may be recreated in between.
+         */
+        var generation = 0
 
         /** A folder name from the time, never the same as the one before: two folders would mix. */
         fun newName(
@@ -366,10 +422,14 @@ private class Capture(
 }
 
 @Composable
-private fun DepthCapture(modifier: Modifier = Modifier) {
+private fun DepthCapture(
+    form: ScanForm,
+    report: (TestEvent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val activity = LocalActivity.current ?: return
     val uiScope = rememberCoroutineScope()
-    val capture = remember { Capture(activity, uiScope) }
+    val capture = remember { Capture(activity, uiScope, form, report) }
     val status by capture.renderer.status.collectAsStateWithLifecycle()
 
     LifecycleEffects(

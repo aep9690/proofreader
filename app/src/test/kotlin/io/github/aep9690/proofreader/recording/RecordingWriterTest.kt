@@ -69,18 +69,21 @@ class RecordingWriterTest {
             depthHeight = 1,
         )
 
-    private fun frame(value: Byte) =
-        FrameRecord(
-            frameTimestampNs = 1,
-            depthTimestampNs = 1,
-            translation = FloatArray(3),
-            rotation = FloatArray(4),
-            image = Intrinsics(1f, 1f, 1f, 1f, 2, 1),
-            texture = Intrinsics(1f, 1f, 1f, 1f, 2, 1),
-            depth = ByteArray(4) { value },
-            confidence = ByteArray(2) { value },
-            snapshot = null,
-        )
+    private fun frame(
+        value: Byte,
+        dough: FloatArray? = null,
+    ) = FrameRecord(
+        frameTimestampNs = 1,
+        depthTimestampNs = 1,
+        translation = FloatArray(3),
+        rotation = FloatArray(4),
+        image = Intrinsics(1f, 1f, 1f, 1f, 2, 1),
+        texture = Intrinsics(1f, 1f, 1f, 1f, 2, 1),
+        depth = ByteArray(4) { value },
+        confidence = ByteArray(2) { value },
+        snapshot = null,
+        dough = dough,
+    )
 
     private fun start(files: RecordingFiles) = RecordingWriter.start(files, meta, CoroutineScope(Dispatchers.IO))
 
@@ -89,9 +92,10 @@ class RecordingWriterTest {
         runBlocking {
             val files = FakeFiles()
             val writer = start(files)
-            for (i in 1..3) assertTrue(writer.offer(frame(i.toByte())))
+            for (i in 1..3) assertTrue(writer.offer(frame(i.toByte(), dough = FloatArray(3).takeIf { i > 1 })))
             writer.finish(ScanDetails(ScanType.START, "last"))
             assertNull(writer.error)
+            assertEquals(2, writer.coverage.markedFrames)
             val depth =
                 files.content
                     .getValue("depth.u16")

@@ -7,6 +7,7 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,6 +26,12 @@ import java.time.Instant
 /** What the user picks and types on the capture screen. */
 internal class ScanForm {
     var scanType by mutableStateOf<ScanType?>(null)
+
+    /** The experiment recordings belong to; set through [TodoState]. */
+    var experiment by mutableStateOf<Experiment?>(null)
+
+    /** Set by the capture while it records. */
+    var recording by mutableStateOf(false)
     val notes = TextFieldState()
     val weight = TextFieldState()
     val ambientF = TextFieldState()
@@ -39,6 +46,7 @@ internal class ScanForm {
             notes = notes.text.toString(),
             doughWeightG = if (dough) weightG() else null,
             temperatures = temperatures().let { if (dough) it else it.copy(doughC = null) },
+            experiment = experiment?.id,
         )
     }
 
@@ -49,6 +57,7 @@ internal class ScanForm {
             notes = notes.text.toString(),
             doughWeightG = weightG(),
             temperatures = temperatures(),
+            experiment = experiment?.id,
         )
 
     /** Whether every number typed can be saved. */
@@ -118,13 +127,7 @@ internal fun ReadyButton(
     onReady: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var asking by remember { mutableStateOf(false) }
-    LaunchedEffect(asking) {
-        if (asking) {
-            delay(CONFIRM_MS)
-            asking = false
-        }
-    }
+    var asking by rememberAsking()
     PillButton(
         text =
             when {
@@ -140,6 +143,19 @@ internal fun ReadyButton(
         },
         modifier = modifier,
     )
+}
+
+/** For a button that needs a second tap: true after the first one, and false again a little later. */
+@Composable
+internal fun rememberAsking(): MutableState<Boolean> {
+    val asking = remember { mutableStateOf(false) }
+    LaunchedEffect(asking.value) {
+        if (asking.value) {
+            delay(CONFIRM_MS)
+            asking.value = false
+        }
+    }
+    return asking
 }
 
 private const val CONFIRM_MS = 4000L

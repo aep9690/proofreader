@@ -25,7 +25,7 @@ def write_recording(  # noqa: PLR0913
     *,
     depth_mm: int = 500,
     extra_bytes: int = 0,
-    version: int = 5,
+    version: int = 6,
     pressure: str = "1013.25",
     dough: str = "0.1,0.2,0.3",
 ) -> Path:
@@ -176,3 +176,11 @@ def test_ply_cli(tmp_path: Path) -> None:
     header, _, body = data.partition(b"end_header\n")
     assert b"element vertex 94" in header  # 2 frames x 47 valid pixels
     assert len(body) == 94 * 12
+
+
+def test_experiment(tmp_path: Path) -> None:
+    root = write_recording(tmp_path / "rec", 2)
+    assert load_recording(root).experiment is None
+    meta = json.loads((root / "meta.json").read_text(encoding="utf-8"))
+    (root / "meta.json").write_text(json.dumps(meta | {"experiment": "known_box"}))
+    assert load_recording(root).experiment == "known_box"
