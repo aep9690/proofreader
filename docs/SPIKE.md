@@ -161,8 +161,13 @@ water_g_mm = [          # all the water so far, and its depth in the middle
 ]
 ```
 
-At least three steps are needed; use as many as fit. If the ruler's 0 is not at its very end, add the
-missing part to every depth. Without `water_g_mm`, `depth_mm` and `base_width_mm` (the flat part of
+Write down plain ruler readings. If the ruler's 0 is not at its very end, add the missing part once to
+every water depth and once to `depth_mm`. Don't add it to `rim_width_mm`, which is measured from the 0
+mark. `base_height_mm` is the plain reading of the rim's height above the counter minus the plain
+reading of the inside depth, with nothing added: the missing part cancels out.
+
+At least three steps are needed; use as many as fit. If the rim flares outwards and a step is refused,
+leave out `depth_mm`. Without `water_g_mm`, `depth_mm` and `base_width_mm` (the flat part of
 the inside bottom, 0 if there is none) are needed, and the wall's curve is a guess.
 
 How it works (`rust/core/src/bowl.rs`): the area of the bowl's cross-section is fitted as a quadratic
@@ -174,7 +179,8 @@ the bowl, and the range printed runs from a curve twice as wide to no air at all
 It also says how much of the dough's edge is at the wall. 0 % is normal for freshly shaped dough. If
 the dough does reach the wall, 0 % means the counter was found at the wrong height or
 `base_height_mm` is wrong (or, now and then, just a noisy scan). This matters: a counter found 2 cm
-too low makes a ball 10 to 26 % too large, and 2 cm too high 20 to 33 % too small. A counter that is
+too low makes a ball 10 to 26 % too large, and 2 cm too high 20 to 33 % too small. For dough filled to
+the wall it can be up to 45 % either way. A counter that is
 too high can also show as an edge at the wall, so don't rely on this hint alone. Only when
 most of the edge seems more than 10 cm above the bowl is the scan rejected; for a ball widest
 3.5 cm up, that takes a counter 6 to 10 cm too low, and for a tight, tall one up to 4 cm. A stricter limit
@@ -198,7 +204,7 @@ Real scans repeat to only about 8 %, so expect worse. On top of that:
 
 - Steep walls are the hardest: small errors in the outline or centre meet a high wall, and the fitted
   curve can't follow a round corner under an upright wall. The steel-like bowl was 3 to 5 % too small
-  once filled 6 to 8 cm deep.
+  once filled 6 to 8 cm deep, and one with a more upright wall (82°) about 9 %.
 - The hidden side of a ball: −8 to +7 %, depending on how round it is underneath.
 - Dough leaning on one side of the bowl: up to 8 % too much in these bowls, and more is possible in
   other wide, shallow ones, because the bowl's centre isn't known. A scan can't show it: the rim gave

@@ -102,7 +102,7 @@ def volume_main(argv: list[str] | None = None) -> int:
                     print(
                         "  hint: 0% is normal for freshly shaped dough. If this dough does reach "
                         "the wall, check the counter and base_height_mm: 2 cm off changes the "
-                        "volume by 10 to 35%"
+                        "volume by up to 45%"
                     )
         if args.ply is not None:
             args.ply.mkdir(parents=True, exist_ok=True)
