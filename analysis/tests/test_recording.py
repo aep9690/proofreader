@@ -1,20 +1,27 @@
 """Write a synthetic recording in the app's format and read it back."""
 
 import json
+import shutil
+from bisect import bisect_right
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
 
-from proofreader_analysis.cli import ply_main
+from proofreader_analysis.cli import ply_main, rise_main, volume_main
 from proofreader_analysis.recording import (
     FRAME_COLUMNS,
     FRAME_COLUMNS_V1,
     FRAME_COLUMNS_V2,
     FRAME_COLUMNS_V3,
+    Recording,
     frame_points,
     load_recording,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 W, H = 8, 6
 
@@ -183,6 +190,94 @@ def test_half_written_csv_line_is_ignored(tmp_path: Path) -> None:
     assert len(load_recording(root)) == 2
 
 
+def _write_distinct_recording(root: Path, n: int, version: int) -> dict[str, bytes]:
+    """Write a recording with a different value in every number; return its files."""
+    write_recording(root, n, version=version)
+    count = n * W * H
+    (root / "depth.u16").write_bytes(np.arange(1, count + 1, dtype="<u2").tobytes())
+    (root / "confidence.u8").write_bytes((np.arange(count) % 251).astype(np.uint8).tobytes())
+    names = ["frames.csv", "depth.u16", "confidence.u8"]
+    if version >= 2:
+        (root / "depth_smooth.u16").write_bytes(
+            np.arange(1000, 1000 + count, dtype="<u2").tobytes()
+        )
+        names.append("depth_smooth.u16")
+    header, *rows = (root / "frames.csv").read_text().splitlines()
+    for i, row in enumerate(rows):
+        cells = row.split(",")
+        cells[header.split(",").index("tx")] = f"-{i}.123456"
+        cells[-1] = f"{i + 1}234" if version == 1 else f"{i}.98765"
+        rows[i] = ",".join(cells)
+    (root / "frames.csv").write_text("\n".join([header, *rows]) + "\n")
+    return {name: (root / name).read_bytes() for name in names}
+
+
+def _frame_ends(name: str, data: bytes) -> list[int]:
+    """Return the file's length after 0, 1, 2... complete frames."""
+    if name == "frames.csv":
+        return [i + 1 for i, byte in enumerate(data) if byte == ord("\n")]
+    size = W * H * (1 if name == "confidence.u8" else 2)
+    return list(range(0, len(data) + 1, size))
+
+
+def _check_cut(root: Path, whole: Recording, n: int) -> None:
+    """Check that exactly the first ``n`` frames load, unchanged."""
+    if n == 0:
+        with pytest.raises(ValueError, match="no complete frame"):
+            load_recording(root)
+        return
+    rec = load_recording(root)
+    assert len(rec) == len(rec.frames) == len(rec.confidence) == n
+    assert rec.frames.tolist() == whole.frames[:n].tolist()
+    np.testing.assert_array_equal(rec.depth_mm, whole.depth_mm[:n])
+    np.testing.assert_array_equal(rec.confidence, whole.confidence[:n])
+    assert (rec.smooth_mm is None) == (whole.smooth_mm is None)
+    if rec.smooth_mm is not None and whole.smooth_mm is not None:
+        np.testing.assert_array_equal(rec.smooth_mm, whole.smooth_mm[:n])
+
+
+@pytest.mark.parametrize(
+    ("version", "name"),
+    [
+        (1, "frames.csv"),
+        (6, "frames.csv"),
+        (6, "depth.u16"),
+        (6, "confidence.u8"),
+        (6, "depth_smooth.u16"),
+    ],
+)
+def test_one_file_cut_anywhere(tmp_path: Path, version: int, name: str) -> None:
+    files = _write_distinct_recording(tmp_path / "whole", 3, version)
+    whole = load_recording(tmp_path / "whole")
+    root = tmp_path / "cut"
+    shutil.copytree(tmp_path / "whole", root)
+    data = files[name]
+    ends = _frame_ends(name, data)
+    cuts = {end + d for end in ends for d in range(-3, 4)}
+    cuts |= set(np.random.default_rng(30).integers(0, len(data), 20).tolist())
+    if name == "frames.csv":
+        cuts |= set(range(ends[-2], len(data)))  # everywhere in the last line
+    for cut in sorted(c for c in cuts if 0 <= c <= len(data)):
+        (root / name).write_bytes(data[:cut])
+        _check_cut(root, whole, max(0, bisect_right(ends, cut) - 1))
+
+
+def test_all_files_cut_at_different_places(tmp_path: Path) -> None:
+    files = _write_distinct_recording(tmp_path / "whole", 5, 6)
+    whole = load_recording(tmp_path / "whole")
+    root = tmp_path / "cut"
+    shutil.copytree(tmp_path / "whole", root)
+    rng = np.random.default_rng(30)
+    for _ in range(100):
+        complete = []
+        for name, data in files.items():
+            ends = _frame_ends(name, data)
+            cut = int(rng.integers(ends[1], len(data) + 1))
+            (root / name).write_bytes(data[:cut])
+            complete.append(bisect_right(ends, cut) - 1)
+        _check_cut(root, whole, min(complete))
+
+
 @pytest.mark.parametrize("keep_lines", [0, 1])
 def test_recording_without_frames_is_rejected(tmp_path: Path, keep_lines: int) -> None:
     root = write_recording(tmp_path / "rec", 3)
@@ -206,6 +301,10 @@ def test_rejects_unknown_format(tmp_path: Path) -> None:
         ("null", "not a JSON object"),
         ("[1]", "not a JSON object"),
         ("{}", "no format version"),
+        *(
+            (f'{{"format_version": {version}}}', "not a whole number")
+            for version in ("[]", "[6]", "{}", '"6"', "true", "6.0", "6.5", "NaN")
+        ),
         ('{"format_version": 6}', "no usable depth image size"),
         ('{"format_version": 6, "depth_width": 0, "depth_height": 90}', "size: 0 x 90"),
     ],
@@ -215,6 +314,17 @@ def test_rejects_unusable_metadata(tmp_path: Path, text: str, reason: str) -> No
     (root / "meta.json").write_text(text, encoding="utf-8")
     with pytest.raises(ValueError, match=reason):
         load_recording(root)
+
+
+@pytest.mark.parametrize("command", [volume_main, rise_main])
+def test_commands_report_a_bad_format_version(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: Callable[[list[str]], int]
+) -> None:
+    root = write_recording(tmp_path / "rec", 1)
+    (root / "meta.json").write_text('{"format_version": []}')
+    assert command([str(root)]) == 1
+    assert "rec: " in (out := capsys.readouterr().out)
+    assert "not a whole number: []" in out
 
 
 def test_ply_cli(tmp_path: Path) -> None:
