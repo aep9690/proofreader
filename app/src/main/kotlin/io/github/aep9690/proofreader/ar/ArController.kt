@@ -52,9 +52,9 @@ class ArController(
             camera = camera,
         )
 
-    /** Suspends only while an earlier session is still closing. */
+    /** Suspends only before creating a session, while an earlier one is still closing. */
     suspend fun resume(): Outcome {
-        closer.await()
+        if (session == null) closer.await()
         val s =
             session ?: when (val created = create()) {
                 is Outcome.Ready -> created.session

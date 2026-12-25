@@ -336,7 +336,7 @@ private class Capture(
                 } else {
                     // Stopped while the files were being created: close them straight away.
                     val final = form.details(form.scanType ?: type)
-                    appScope.launch { finish(writer, final, ArStatus(), cleared = false) }
+                    appScope.launch { finish(writer, final, ArStatus(), putBack = null) }
                 }
             }
         }
@@ -350,10 +350,9 @@ private class Capture(
         renderer.dough.clear()
         val final = form.scanType?.let(form::details) ?: writer.startDetails
         // After a storage error they were not saved, so they stay on screen.
-        val cleared = writer.error == null
-        if (cleared) form.clearMomentary()
+        val putBack = if (writer.error == null) form.takeMomentary() else null
         // App scope: the files are closed even if this screen is gone by then.
-        appScope.launch { finish(writer, final, last, cleared) }
+        appScope.launch { finish(writer, final, last, putBack) }
     }
 
     fun delete(r: RecordingSummary) {
@@ -363,14 +362,16 @@ private class Capture(
         }
     }
 
+    /** [putBack] returns what Stop cleared to the form, for when it couldn't be saved; null if nothing was. */
     private suspend fun finish(
         writer: RecordingWriter,
         details: ScanDetails,
         last: ArStatus,
-        cleared: Boolean,
+        putBack: (() -> Boolean)?,
     ) {
         writer.finish(details)
         withContext(Dispatchers.Main) {
+            val cleared = putBack != null && (writer.error == null || !putBack())
             report(
                 TestEvent.Recorded(
                     details = details,

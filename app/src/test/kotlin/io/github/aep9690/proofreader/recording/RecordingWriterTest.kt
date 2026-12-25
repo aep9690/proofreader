@@ -90,6 +90,12 @@ class RecordingWriterTest {
         dough = dough,
     )
 
+    /** Waits for the first flush. */
+    private fun awaitHeader(files: FakeFiles) {
+        val csv = files.content.getValue("frames.csv")
+        while (csv.size() < RecordingFormat.CSV_HEADER.length) Thread.sleep(1)
+    }
+
     private fun start(files: RecordingFiles) = RecordingWriter.start(files, meta, CoroutineScope(Dispatchers.IO))
 
     @Test
@@ -121,7 +127,7 @@ class RecordingWriterTest {
             val writer = start(files)
             assertTrue(writer.offer(frame(1)))
             // Wait for the first flush, then let storage fill up.
-            while (files.content.getValue("frames.csv").size() == 0) Thread.sleep(1)
+            awaitHeader(files)
             files.capacity = 0
             Thread.sleep(FLUSH_MS)
             writer.offer(frame(2))
@@ -149,7 +155,7 @@ class RecordingWriterTest {
         runBlocking {
             val files = FakeFiles()
             val writer = start(files)
-            while (files.content.getValue("frames.csv").size() == 0) Thread.sleep(1)
+            awaitHeader(files)
             // Room for half of the first depth image, and for everything again before the files close.
             files.capacity = files.content.values.sumOf { it.size() } + 2
             Thread.sleep(FLUSH_MS)

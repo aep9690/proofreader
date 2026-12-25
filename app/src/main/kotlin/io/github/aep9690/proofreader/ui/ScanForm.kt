@@ -77,13 +77,19 @@ internal class ScanForm {
         temperatureFields.filter(::isValidTemperature).forEach { it.clearText() }
     }
 
-    /** Clears notes and temperatures, and returns a function that puts them back. */
-    fun takeMomentary(): () -> Unit {
+    /**
+     * Clears notes and temperatures, and returns a function that puts them back. While the next
+     * recording runs it does nothing and returns false: they would be saved with that one.
+     */
+    fun takeMomentary(): () -> Boolean {
         val taken = (temperatureFields + notes).map { it to it.text.toString() }
         clearMomentary()
         return {
             // Anything typed since then stays.
-            taken.forEach { (field, text) -> if (field.text.isEmpty()) field.setTextAndPlaceCursorAtEnd(text) }
+            if (!recording) {
+                taken.forEach { (field, text) -> if (field.text.isEmpty()) field.setTextAndPlaceCursorAtEnd(text) }
+            }
+            !recording
         }
     }
 
