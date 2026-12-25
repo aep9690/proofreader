@@ -138,6 +138,21 @@ Everything between the dough's top and the counter counts as dough, including th
 rounded sides and the base of a bowl, unless you give the bowl's shape (below). Volumes have not been checked against a known object yet.
 Don't use it on an empty bowl: there is no dough to find.
 
+Two ideas for the dough's lowest edge were tested and not adopted:
+
+- **Dropping only points closer than 3, 5 or 7 mm to the counter, not 1 cm.** In simulated scans on a
+  bare counter (ball, slumped dough, flat dough with a thin edge) the average volume changed by less than
+  1 %, while the flat dough varies by 9 % between scans, probably mostly from the counter being found
+  about 1.5 mm too high or low. The real scans
+  of 2026-12-24 changed by at most 0.7 %, and repeated scans agreed no better. In the scan of the empty
+  bowl, where the outlines are unreliable, the area taken for dough grew from 163 to 491–756 cm².
+- **An extra pass at 10–20° above the counter.** The volume comes from the height of the dough's top, so
+  seeing the underside doesn't help. In simulations a low circle made a ball 2 % larger, when it was
+  already too large, and slumped dough 1 %. With perfect depth it took off 0.4 % at most. This
+  was only simulated; real depth from that low may be better or worse. It could become
+  useful if the underside is ever measured on a bare counter: that gap is about 11 % of a tight ball's
+  volume, but 2 % of slumped dough's.
+
 ### Dough in a bowl
 
 ```sh
@@ -216,6 +231,76 @@ Without the bowl, the same simulated scans were on average 14 to 51 % too large,
 bowl. They also fail once the dough's whole edge is more than 5 cm above the counter; with `--bowl`
 they don't.
 
+#### The rise of dough in a bowl
+
+```sh
+uv run proofreader-rise --bowl steel.toml ~/Proofreader/rec-*
+```
+
+The file is the same. Every scan of type *Start*, *Rising* or *Done* must be of dough in that bowl.
+*Empty bowl* and *Other* are left out, so scan dough on the bare counter as *Other*. Recordings without
+a scan type (before format version 4) are left out too, because they may be from the counter. A counter
+scan with the wrong type can't be recognised, unless the dough doesn't fit in the bowl.
+
+The forecast uses the likely volumes. The hidden air under the dough is then counted by also
+forecasting from the least volume of every scan, and from the most, and printing a likely range that
+covers all three. If the dough is at the wall in every scan, that usually changes little or nothing.
+The chance of reaching the target, the rise at a ready mark and `--check` use only the likely volumes.
+
+Simulated with dough that grows in the same six made-up bowls, with perfect scans
+(`cargo test --release -p proofreader-core in_a_bowl -- --include-ignored --nocapture`, about a minute).
+Each entry runs from the lowest to the highest over all bowls and three undersides (round to flat).
+These are made-up shapes and made-up growth, not a check against real dough.
+
+| | Rise measured when doubled (100 %): with the bowl | Without | Predicted time after 1 h, off by: with the bowl | Without, if no scan were refused | Without, as it is |
+| --- | --- | --- | --- | --- | --- |
+| At the wall from the start | 99 to 103 % | 94 to 123 % | −2 to +1 min | −12 to +7 min | +18 to +24 min |
+| Ball that stays round | 93 to 120 % | 97 to 133 % | −14 to +5 min | −18 to +1 min | +13 to +23 min |
+| Ball that spreads to the wall | 91 to 121 % | 96 to 146 % | −19 to +6 min | −30 to +4 min | −22 to +34 min |
+| Tight ball, 13 cm wide and tall, that stays round | 101 % | 97 to 98 % | 0 min | +1 min | no forecast |
+| Tight ball that spreads to the wall | 112 to 149 % | 95 to 163 % | −35 to +16 min | −36 to +28 min | +73 min in 5 of 18, else no forecast |
+
+The predicted time is the middle one, from scans at 0, 0.5 and 1 h of a dough that doubles in 1.5 h,
+compared with the forecast from the true volumes. What this says:
+
+- Without the bowl, the rise doesn't always look too small. The space under the dough grows
+  with the dough, so in many of these bowls it looks too large.
+- The largest gain is that scans of risen dough aren't refused. Without the bowl, every scan of the doubled dough was,
+  so the forecast rested on the early ones.
+- Once the dough is at the wall, the correction is nearly exact.
+- While a ball stays clear of the wall, the correction hardly matters: the volume is off by about the same
+  share in every scan, so the rise is right with or without it. The 93 to 120 % for the ball that stays
+  round comes from bowls where the growing ball reaches the wall.
+- **A tight ball that sinks out to the wall gets a rise that is further off once doubled with the
+  correction than without, in four of the six bowls (all but the sphere and the cone).** The first volume comes out too small, which makes the rise too large.
+  Without the bowl, the space counted under the dough makes the rise smaller, and the two errors partly
+  cancel; the correction removes only the second. The main gain there is that the scans aren't refused.
+
+Balls that spread to the wall, per bowl: the rise measured when doubled (100 %), for a round / normal / flat
+underside. "Without" is as if no scan were refused.
+
+| Bowl | Tight ball: with the bowl | Without | Ball: with the bowl | Without |
+| --- | --- | --- | --- | --- |
+| Steel-like | 112 / 125 / 145 % | 96 / 108 / 123 % | 91 / 102 / 117 % | 96 / 105 / 119 % |
+| Steep | 115 / 129 / 149 % | 95 / 108 / 129 % | 94 / 105 / 121 % | 96 / 108 / 126 % |
+| Round corner | 115 / 128 / 149 % | 97 / 111 / 133 % | 94 / 105 / 121 % | 98 / 111 / 130 % |
+| Round wall | 114 / 128 / 147 % | 105 / 119 / 136 % | 94 / 104 / 120 % | 105 / 116 / 133 % |
+| Sphere | 116 / 129 / 149 % | 120 / 134 / 156 % | 95 / 106 / 117 % | 120 / 133 / 146 % |
+| Cone | 115 / 128 / 148 % | 122 / 138 / 163 % | 92 / 99 / 105 % | 122 / 132 / 141 % |
+
+The share of doughs that doubled later than the likely range said, with scans 8 % off:
+
+| | True volumes | With the bowl | With the hidden air counted |
+| --- | --- | --- | --- |
+| Ball that spreads to the wall | 5 % | 8 % | 3 % |
+| Tight ball that spreads to the wall | 5 % | 20 % | 3 % |
+| The other three | 5 % | 5 % | 4 % |
+
+So the model's first guess and scan error don't need to change for a bowl, but trust the second range
+while the first scan is of a ball. Doughs that doubled earlier than the range said were 19 to 23 % in every
+row, also with true volumes. That comes from the simulation: it always stops just before the dough has risen by 60 %, which
+the forecast can't know. A better first volume needs another measurement, such as the dough's weight (issue #52).
+
 ### Dough outline
 
 `dough_mask` (`rust/core/src/outline.rs`) finds the dough in one photo, from a point on it. A mask
@@ -293,7 +378,8 @@ uv run proofreader-rise --target 100 --check ~/Proofreader/rec-20261224-15*
 
 Give it the recordings of one rise, and add its `ready-…` folder if there is one. A ready mark
 from before the first scan, or more than 12 hours after the last, is left out. So are recordings of
-type *Empty bowl* and *Other*, such as the dough on the bare counter. It measures each, fits a growth curve
+type *Empty bowl* and *Other*, such as the dough on the bare counter. For dough in a bowl, add
+`--bowl` ([above](#the-rise-of-dough-in-a-bowl)). It measures each, fits a growth curve
 (`rust/core/src/rise.rs`), and prints the rise now and when it reaches the target, with a likely
 range (8 in 10). "May never get there" means that at least 1 in 10 likely curves level off before the target;
 "probably never" that more than 9 in 10 do. "Never" is anything beyond 96 hours. An impossible target, time or
