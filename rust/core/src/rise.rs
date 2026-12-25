@@ -215,7 +215,7 @@ fn likely_range(mut values: Vec<(f64, f64)>) -> Likely {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::warmth::Reading;
     use approx::assert_relative_eq;
@@ -449,7 +449,7 @@ mod tests {
         (measured, truth, e)
     }
 
-    fn in_parallel<T: Send>(seeds: &[u64], run: impl Fn(u64) -> T + Sync) -> Vec<T> {
+    pub(crate) fn in_parallel<T: Send>(seeds: &[u64], run: impl Fn(u64) -> T + Sync) -> Vec<T> {
         let threads = std::thread::available_parallelism().map_or(1, usize::from);
         std::thread::scope(|scope| {
             let workers: Vec<_> = seeds

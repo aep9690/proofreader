@@ -604,6 +604,8 @@ mod tests {
     use approx::assert_relative_eq;
     use proptest::prelude::*;
 
+    mod rise;
+
     const DEPTH: f64 = 0.11;
     const RIM: f64 = 0.26;
     const BASE: f64 = 0.004;
