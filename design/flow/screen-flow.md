@@ -1,6 +1,6 @@
 # Proofreader screen flow
 
-Exported from the "Proof tracker screen flow" whiteboard. Every arrow is one-way and labelled with the action that triggers it.
+Exported from the "Proof tracker screen flow" whiteboard, then updated with the decisions in `../DESIGN.md`. Every arrow is one-way and labelled with the action that triggers it.
 Stadium shapes are menus behind the + button; `go:` nodes jump to a screen drawn elsewhere.
 
 ```mermaid
@@ -26,36 +26,53 @@ flowchart TD
   %% Ingredients
   plus1 -->|add ingredient| ingType([Ingredient type])
   ingType -->|Leaven| leavenType([Leaven type])
-  ingType -->|flour, water, salt| enterWeight[Enter the weight]
+  ingType -->|flour, water, salt, sugar, fat, milk, eggs| enterWeight[Enter the weight]
   leavenType -->|pick one| enterWeight
   enterWeight -->|confirm| goNew2([go: New Recipe])
 
   %% Container
   plus1 -->|Container| pickContainer[Pick a container]
-  pickContainer -->|saved or free-form| goNew3([go: New Recipe])
-  pickContainer -->|tap +| scanContainer[Scan empty container]
-  scanContainer -->|enough data| nameIt[Name it]
+  pickContainer -->|saved, free-form or skip| goNew3([go: New Recipe])
+  pickContainer -->|tap +| measureHow([How to measure it])
+  measureHow -->|weigh water| water[Water weight and depth, step by step]
+  measureHow -->|type sizes| sizes[Rim width, depth, base width]
+  measureHow -->|scan| scanContainer[Scan empty container]
+  water -->|Done| nameIt[Name it]
+  sizes -->|Done| nameIt
+  scanContainer -->|seen enough of it| nameIt
+  scanContainer -->|keeps failing| measureHow
   nameIt -->|Save| goNew3
 
   %% First measurement
-  plus1 -->|Dough| scanDough[Scan dough]
+  plus1 -->|Dough| tapDough[Tap the dough]
+  tapDough -->|tapped| scanDough[Scan dough]
+  scanDough -->|can't reach the back| turn[Paused: turn the bowl]
+  turn -->|turned, dough tapped again| scanDough
   scanDough -->|keeps failing| fix[Shows what to fix]
   fix -->|fixed| scanDough
-  scanDough -->|enough data| done[Done]
-  done -->|after a moment| doughTemp[Dough temperature]
+  scanDough -->|seen enough of the way round| done[Done]
+  done -->|first of two| tapDough
+  done -->|second of two| weight[Dough weight]
+  weight -->|Next or Skip| doughTemp[Dough temperature]
   doughTemp -->|Next| mixing[Mixing time]
-  mixing -->|Next| graph[Estimate and graph]
+  mixing -->|Next| estimate[Estimate and graph]
 
   %% Graph
-  graph -->|tap home icon| goRecipes4([go: Recipes])
-  graph -->|tap settings icon| goSettings([go: Settings])
-  graph -->|tap +| plus2([+ menu])
+  estimate -->|tap home icon| goRecipes4([go: Recipes])
+  estimate -->|tap settings icon| goSettings([go: Settings])
+  estimate -->|tap +| plus2([+ menu])
   plus2 -->|Timer| timer[Check timer]
   timer -->|Start or Off| goGraph2([go: graph])
   plus2 -->|Measure| scanAgain[Scan again]
-  scanAgain -->|enough data| tempAgain[Temperature again]
+  scanAgain -->|seen enough of the way round| tempAgain[Temperature again]
   tempAgain -->|Next| goGraph3([go: graph])
+  plus2 -->|Dough is ready| goGraph4([go: graph, moment saved])
   plus2 -->|Finish| goRecipes5([go: Recipes])
+
+  %% Rating, once baked
+  recipesR[Recipes - home] -->|tap finished bake| rate[Under, right or over?]
+  pastBakesR[Past bakes] -->|tap a bake| rate
+  rate -->|pick one| goRecipes6([go: Recipes])
 
   %% Deleting
   recipesD[Recipes - home] -->|swipe, tap trash| deleted1[Deleted, with Undo]
@@ -67,8 +84,9 @@ flowchart TD
 
 - Android back returns one screen from anywhere.
 - Swiping an ingredient removes it.
-- Containers are scanned once and saved. Free-form needs no scan.
-- Dough with no container chosen opens the picker first.
-- A repeat scan can fail the same way the first one does.
+- Containers are measured once and saved: with water, sizes or a scan. Free-form needs none.
+- Dough with no container chosen opens the picker first, which can be skipped.
+- A repeat scan also starts with a tap on the dough. It can pause or fail the same way the first one does.
+- The estimate shows a range, or "not sure yet".
 - A bake in progress is pinned at the top of Recipes.
 - Finishing or deleting can be undone for a few seconds.
