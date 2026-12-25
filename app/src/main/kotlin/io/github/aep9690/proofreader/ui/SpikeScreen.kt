@@ -2,6 +2,7 @@ package io.github.aep9690.proofreader.ui
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.pm.PackageManager
 import android.opengl.GLSurfaceView
 import android.os.Build
@@ -47,7 +48,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -112,33 +115,33 @@ fun SpikeScreen(
     }
     val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasCamera = it }
     LaunchedEffect(Unit) { if (!hasCamera) askCamera.launch(Manifest.permission.CAMERA) }
-    val form = remember { ScanForm() }
-    val todo = remember { TodoState(form) }
-    LaunchedEffect(Unit) { todo.load(context.applicationContext) }
-    var page by rememberSaveable { mutableStateOf(Page.SCAN) }
-    BackHandler(enabled = page == Page.TODO) { page = Page.SCAN }
+    val app = context.applicationContext as ProofreaderApp
+    val todo = app.todo
+    LaunchedEffect(Unit) { todo.load { app.getSharedPreferences("todo", Context.MODE_PRIVATE) } }
+    var screen by rememberSaveable(stateSaver = Screen.Saver) { mutableStateOf(Screen.Scan) }
+    val focus = LocalFocusManager.current
+    LaunchedEffect(screen) { focus.clearFocus() } // closes the keyboard
+    BackHandler(enabled = screen != Screen.Scan) { screen.parent?.let { screen = it } }
 
-    Column(
+    Box(
         modifier
             .fillMaxSize()
-            .background(Black)
-            .safeDrawingPadding()
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .background(Black),
     ) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            BasicText("Proofreader", style = Style.title.copy(fontSize = 24.sp))
-            Spacer(Modifier.padding(start = 12.dp))
-            BasicText(coreLabel(core), style = Style.small)
-        }
-        Spacer(Modifier.height(8.dp))
-        PageTabs(page, onSelect = { page = it })
-        Spacer(Modifier.height(8.dp))
-        Box(Modifier.fillMaxSize()) {
+        // Keeps running while covered: closing it would end a recording and make the camera find
+        // its bearings again. A screen reader mustn't find it then.
+        val covered = if (screen == Screen.Scan) Modifier else Modifier.clearAndSetSemantics {}
+        Column(
+            covered
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+        ) {
+            ScanHeader(core, onSettings = { screen = Screen.Settings })
+            Spacer(Modifier.height(8.dp))
             if (hasCamera) {
-                Column {
-                    RunningExperiment(todo, onShow = { page = Page.TODO })
-                    DepthCapture(form, todo::report, Modifier.fillMaxSize())
-                }
+                RunningExperiment(todo, onShow = { screen = Screen.Test(it) })
+                DepthCapture(todo.form, todo::report, Modifier.fillMaxSize())
             } else {
                 BasicText(
                     "Proofreader needs the camera to measure dough. Tap to allow.",
@@ -148,25 +151,10 @@ fun SpikeScreen(
                     style = TextStyle(color = Accent, fontSize = 16.sp),
                 )
             }
-            if (page == Page.TODO) {
-                // On top of the scan page, which keeps running: closing it would end a recording and
-                // make the camera find its bearings again. Touches must not reach it.
-                TodoScreen(
-                    todo,
-                    onStart = { page = Page.SCAN },
-                    Modifier.background(Black).pointerInput(Unit) { detectTapGestures {} },
-                )
-            }
         }
+        Covers(screen, todo, onShow = { screen = it })
     }
 }
-
-private fun coreLabel(core: CoreStatus): String =
-    when (core) {
-        CoreStatus.Loading -> "core loading…"
-        is CoreStatus.Ready -> "core ${core.version} · app ${BuildConfig.VERSION_NAME}"
-        is CoreStatus.Failed -> "core failed: ${core.message}"
-    }
 
 /**
  * Recording state and actions for [DepthCapture]. Plain class (not a composable) so the
@@ -206,8 +194,6 @@ private class Capture(
     private var backJob: Job? = null
     private var hadDepth = false
 
-    /** Counts starts, so files created late are matched to the recording they belong to. */
-    private var generation = 0
     var saved by mutableStateOf(emptyList<RecordingSummary>())
         private set
 
@@ -252,11 +238,10 @@ private class Capture(
         uiScope.launch {
             storage("Could not recover an unfinished recording") {
                 recoverOnce.withLock {
-                    val found = !recovered && recordings.recoverUnfinished()
+                    if (!recovered) recordings.recoverUnfinished()
                     recovered = true
-                    found
                 }
-            }?.let { if (it) report(TestEvent.Recovered) }
+            }
             storage("Could not list the recordings") { recordings.list() }?.let { saved = it }
         }
     }
@@ -396,7 +381,8 @@ private class Capture(
                     frames = writer.framesWritten,
                     dropped = writer.framesDropped,
                     jumped = last.jumped,
-                    marked = last.doughMarked,
+                    markedFrames = writer.coverage.markedFrames,
+                    longestGapS = writer.coverage.longestGapS,
                     saved = writer.error == null,
                 ),
             )
@@ -410,6 +396,12 @@ private class Capture(
         val recoverOnce = Mutex()
         var recovered = false
         private var lastName = ""
+
+        /**
+         * Counts starts, so files created late are matched to the recording they belong to. Shared,
+         * because the form is: the activity may be recreated in between.
+         */
+        var generation = 0
 
         /** A folder name from the time, never the same as the one before: two folders would mix. */
         fun newName(

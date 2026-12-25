@@ -2,7 +2,6 @@ package io.github.aep9690.proofreader.ui
 
 import io.github.aep9690.proofreader.recording.ScanDetails
 import io.github.aep9690.proofreader.recording.ScanType
-import io.github.aep9690.proofreader.recording.Temperatures
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -10,32 +9,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExperimentTest {
-    private val measured = Temperatures(ambientC = 21.0, doughC = 26.0)
-
-    private fun recorded(
-        type: ScanType,
-        notes: String = "",
-        weight: Double? = null,
-        temperatures: Temperatures = Temperatures(),
-    ) = TestEvent.Recorded(
-        ScanDetails(type, notes, weight, temperatures),
-        seconds = 32,
-        frames = 179, // the slowest good recording of 2026-12-24
-        dropped = 0,
-        jumped = false,
-        marked = true,
-    )
-
-    /** Which steps are ticked after [events], counted from 1. */
-    private fun ticked(
-        experiment: Experiment,
-        vararg events: TestEvent,
-    ): List<Int> {
-        var progress = Progress.load(null, experiment.steps.size)
-        for (event in events) progress = progress.zip(experiment.steps) { p, step -> p.after(event, step) }
-        return progress.zip(experiment.steps).mapIndexedNotNull { i, (p, step) -> (i + 1).takeIf { p.isTicked(step) } }
-    }
-
     @Test
     fun idsAreStable() {
         assertEquals(
@@ -45,69 +18,121 @@ class ExperimentTest {
     }
 
     @Test
-    fun phoneCheckTicksWhatThePhoneSees() {
-        assertEquals(
-            listOf(4, 5, 6, 7),
-            ticked(
-                Experiment.PHONE_CHECK,
-                recorded(ScanType.OTHER),
-                TestEvent.ReadySaved,
-                TestEvent.CameraBack,
-                TestEvent.Recovered,
-            ),
-        )
-    }
+    fun phoneCheck() =
+        with(Walk(Experiment.PHONE_CHECK)) {
+            tap()
+            record(seconds = 10)
+            ready()
+            todo.report(TestEvent.CameraBack)
+            assertEquals(listOf(4, 5, 6), ticked())
+        }
 
     @Test
-    fun boxNeedsThreeRecordingsWithItsSizes() {
-        val good = recorded(ScanType.OTHER, "20.1 x 14 x 6,5 cm")
-        assertEquals(emptyList<Int>(), ticked(Experiment.KNOWN_BOX, good, good, recorded(ScanType.OTHER, "20 cm")))
-        assertEquals(listOf(3), ticked(Experiment.KNOWN_BOX, good, good, good))
-    }
+    fun knownBox() =
+        with(Walk(Experiment.KNOWN_BOX)) {
+            repeat(3) {
+                assertEquals(emptyList<Int>(), ticked())
+                tap()
+                type(notes = "20.1 x 14 x 6,5 cm")
+                record()
+            }
+            assertEquals(listOf(3), ticked())
+        }
 
     @Test
-    fun turnedBowlIsToldApartByTheNotes() {
-        assertEquals(listOf(2), ticked(Experiment.TURN_BOWL, recorded(ScanType.OTHER, "Side 1")))
-        assertEquals(listOf(4), ticked(Experiment.TURN_BOWL, recorded(ScanType.OTHER, "side 2")))
-        assertEquals(listOf(5), ticked(Experiment.TURN_BOWL, recorded(ScanType.OTHER, "full")))
-        assertEquals(emptyList<Int>(), ticked(Experiment.TURN_BOWL, recorded(ScanType.OTHER)))
-    }
+    fun knownBoxSaysWhatWasForgotten() =
+        with(Walk(Experiment.KNOWN_BOX)) {
+            tap()
+            record()
+            assertTrue(problem(3), "three sizes" in problem(3))
+            type(notes = "20 x 14 x 6")
+            record()
+            assertTrue(problem(3), "the object wasn't marked" in problem(3))
+            assertNull(todo.unmatched)
+            tap()
+            type(notes = "20 x 14 x 6")
+            record(type = ScanType.RISING)
+            assertEquals(Experiment.KNOWN_BOX, todo.unmatched)
+        }
 
     @Test
-    fun wholeRise() {
-        val start = recorded(ScanType.START, "recipe", 1090.0, measured)
-        val rising = recorded(ScanType.RISING, temperatures = measured)
-        val done = recorded(ScanType.DONE)
-        val counter = recorded(ScanType.OTHER, "on counter")
-        assertEquals(
-            listOf(2, 3, 4, 5, 6),
-            ticked(
-                Experiment.FULL_RISE,
-                start,
-                start,
-                rising,
-                rising,
-                rising,
-                TestEvent.ReadySaved,
-                done,
-                done,
-                counter,
-            ),
-        )
-        assertEquals(emptyList<Int>(), ticked(Experiment.FULL_RISE, start, recorded(ScanType.START, "no weight")))
-    }
+    fun bowlShape() =
+        with(Walk(Experiment.BOWL_SHAPE)) {
+            repeat(2) { record() }
+            assertEquals(listOf(1), ticked())
+        }
+
+    @Test
+    fun turnedBowl() =
+        with(Walk(Experiment.TURN_BOWL)) {
+            tap()
+            type(notes = "side 1")
+            record(seconds = 15)
+            assertEquals(listOf(2), ticked())
+            tap()
+            type(notes = "Side 2")
+            record(seconds = 15)
+            assertEquals(listOf(2, 4), ticked())
+            tap()
+            type(notes = "full")
+            record()
+            assertEquals(listOf(2, 4, 5), ticked())
+        }
+
+    @Test
+    fun fullRise() =
+        with(Walk(Experiment.FULL_RISE)) {
+            type(notes = "recipe, mixed at 9:00", weight = "1090", air = "70", dough = "78")
+            repeat(2) {
+                tap()
+                record()
+            }
+            assertEquals(listOf(2), ticked())
+            repeat(3) {
+                tap()
+                type(air = "70", dough = "79")
+                record(type = ScanType.RISING)
+            }
+            assertEquals(listOf(2, 3), ticked())
+            ready()
+            repeat(2) {
+                tap()
+                record(type = ScanType.DONE)
+            }
+            assertEquals(listOf(2, 3, 4, 5), ticked())
+            tap()
+            type(notes = "on counter")
+            record(type = ScanType.OTHER)
+            assertEquals(listOf(2, 3, 4, 5, 6), ticked())
+        }
+
+    @Test
+    fun fullRiseNeedsItsNumbers() =
+        with(Walk(Experiment.FULL_RISE)) {
+            tap()
+            record()
+            assertTrue(problem(2), "weight" in problem(2))
+            type(weight = "1090")
+            tap()
+            record()
+            assertTrue(problem(2), "temperature" in problem(2))
+            tap()
+            type(dough = "79")
+            record(type = ScanType.RISING)
+            assertTrue(problem(3), "air" in problem(3))
+        }
 
     @Test
     fun poorRecordingsSayWhatWasWrong() {
-        val good = recorded(ScanType.EMPTY_BOWL)
-        val step = Experiment.BOWL_SHAPE.steps.first()
+        val step = Experiment.FULL_RISE.steps[4]
         val poor =
             mapOf(
                 good.copy(jumped = true) to "jumped",
                 good.copy(seconds = 9) to "only 9 s",
                 good.copy(frames = 60) to "too little depth",
+                good.copy(longestGapS = 7.4) to "no depth for 7 s",
                 good.copy(dropped = 30) to "fast enough",
-                good.copy(marked = false) to "tap it",
+                good.copy(markedFrames = 89) to "the dough wasn't marked",
                 good.copy(saved = false) to "saved",
             )
         for ((scan, reason) in poor) {
@@ -119,11 +144,19 @@ class ExperimentTest {
     }
 
     @Test
+    fun losingTheMarkAtTheEndIsFine() {
+        val step = Experiment.FULL_RISE.steps[4]
+        assertEquals(Progress(passes = 1), Progress().after(good.copy(markedFrames = 90), step))
+    }
+
+    @Test
     fun theUserHasTheLastWord() {
-        val step = Experiment.BOWL_SHAPE.steps.first()
+        val step = Experiment.FULL_RISE.steps[4]
         val byHand = Progress(passes = 1, problem = "jumped").toggled(step)
         assertTrue(byHand.isTicked(step))
-        assertEquals(byHand, byHand.after(recorded(ScanType.EMPTY_BOWL).copy(jumped = true), step))
+        assertEquals(byHand, byHand.after(good.copy(jumped = true), step))
+        assertEquals(Progress(passes = 1), byHand.toggled(step))
+        assertEquals(Progress(passes = 2), byHand.after(good, step).toggled(step))
         val byPhone = Progress(passes = 2)
         assertTrue(byPhone.isTicked(step))
         assertEquals(Progress(), byPhone.toggled(step))
@@ -133,11 +166,24 @@ class ExperimentTest {
     @Test
     fun progressIsRemembered() {
         val steps = listOf(Progress(), Progress(passes = 2, problem = "x"), Progress(passes = 1, byHand = true))
-        assertEquals("0,2,h", Progress.save(steps))
+        assertEquals("0,2,1h", Progress.save(steps))
         assertEquals(
-            listOf(Progress(), Progress(2), Progress(byHand = true), Progress()),
-            Progress.load("0,2,h", 4),
+            listOf(Progress(), Progress(2), Progress(1, byHand = true), Progress()),
+            Progress.load("0,2,1h", 4),
         )
         assertEquals(listOf(Progress(), Progress()), Progress.load("x,-3,7", 2))
+    }
+
+    private companion object {
+        val good =
+            TestEvent.Recorded(
+                ScanDetails(ScanType.DONE),
+                seconds = 32,
+                frames = 179, // the slowest good recording of 2026-12-24
+                dropped = 0,
+                jumped = false,
+                markedFrames = 179,
+                longestGapS = 2.4,
+            )
     }
 }

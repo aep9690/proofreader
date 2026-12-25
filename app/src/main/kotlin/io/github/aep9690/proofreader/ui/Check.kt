@@ -12,8 +12,10 @@ internal sealed interface TestEvent {
         val frames: Int,
         val dropped: Int,
         val jumped: Boolean,
-        /** The dough was still marked at the end. */
-        val marked: Boolean,
+        /** Frames in which the phone knew where the tapped spot was. */
+        val markedFrames: Int,
+        /** Longest time without a saved frame, from start to stop. */
+        val longestGapS: Double,
         val saved: Boolean = true,
     ) : TestEvent
 
@@ -22,9 +24,6 @@ internal sealed interface TestEvent {
 
     /** Depth works again after the app was left and reopened. */
     data object CameraBack : TestEvent
-
-    /** A recording cut short by the end of the app was found and kept. */
-    data object Recovered : TestEvent
 }
 
 /** What an event means for a step. */
@@ -38,36 +37,53 @@ internal sealed interface Verdict {
 }
 
 /**
- * Lets the phone tick a step by itself after [needed] passes. [judge] returns null for events that
- * have nothing to do with the step.
+ * Lets the phone tick a step by itself after [needed] passes. [judge] gets the number of passes so
+ * far, and returns null for events that have nothing to do with the step.
  */
 internal class Check(
     val needed: Int = 1,
-    val judge: (TestEvent) -> Verdict?,
-)
+    /** The scan type to use during the step; null if it doesn't matter. */
+    val scanType: ScanType? = null,
+    val judge: (event: TestEvent, passes: Int) -> Verdict?,
+) {
+    /** Whether [event] was meant for this step, good enough or not. */
+    fun claims(event: TestEvent): Boolean = judge(event, 0) != null
+}
 
 /** Passes when [event] happens. */
-internal fun on(event: TestEvent) = Check { if (it == event) Verdict.Pass else null }
+internal fun on(
+    event: TestEvent,
+    scanType: ScanType? = null,
+) = Check(scanType = scanType) { seen, _ -> if (seen == event) Verdict.Pass else null }
 
 /**
- * Passes for a sound recording of at least [seconds]. [mine] says whether a recording is meant for
- * this step; [missing] names what the user should have entered, or returns null if it is complete.
+ * Passes for a sound recording of at least [seconds]. It is meant for this step if it has this
+ * [type] (null: any) and [notes] in its notes. [missing] names what the user should have entered,
+ * given the passes so far, or returns null if it is complete.
  */
 internal fun scan(
     seconds: Int,
+    type: ScanType?,
     needed: Int = 1,
-    mine: (ScanDetails) -> Boolean = { true },
-    missing: (ScanDetails) -> String? = { null },
-) = Check(needed) { event ->
-    if (event !is TestEvent.Recorded || !mine(event.details)) {
+    notes: String = "",
+    missing: (details: ScanDetails, passes: Int) -> String? = { _, _ -> null },
+) = Check(needed, type) { event, passes ->
+    val mine =
+        event is TestEvent.Recorded &&
+            (type == null || event.details.type == type) &&
+            event.details.notes.contains(notes, ignoreCase = true)
+    if (!mine) {
         null
     } else {
-        (flaw(event, seconds) ?: missing(event.details))?.let { Verdict.Fail(it) } ?: Verdict.Pass
+        (flaw(event, seconds) ?: missing(event.details, passes))?.let { Verdict.Fail(it) } ?: Verdict.Pass
     }
 }
 
 /** Good recordings of 2026-12-24 saved 5.6 to 8.9 depth images per second. */
 private const val MIN_FRAMES_PER_S = 3
+
+/** The longest gap in the recordings of 2026-12-24 was 2.6 s; this leaves about twice that. */
+private const val MAX_GAP_S = 5.0
 
 /** More than 1 in this many frames lost means the phone couldn't keep up. */
 private const val MAX_DROPPED = 20
@@ -80,15 +96,25 @@ private fun flaw(
         !scan.saved -> "it wasn't saved completely"
         scan.jumped -> "tracking jumped; move more slowly"
         scan.seconds < seconds -> "only ${scan.seconds} s; record at least $seconds s"
-        scan.frames < scan.seconds * MIN_FRAMES_PER_S -> "too little depth; tracking may have been lost"
         scan.dropped * MAX_DROPPED > scan.frames -> "the phone couldn't save fast enough"
-        !scan.marked -> "the dough wasn't marked; tap it before recording"
-        else -> null
+        scan.longestGapS > MAX_GAP_S -> "no depth for ${scan.longestGapS.toInt()} s; tracking may have been lost"
+        scan.frames < scan.seconds * MIN_FRAMES_PER_S -> "too little depth; tracking may have been lost"
+        else -> unmarked(scan)
     }
 
-internal fun ofType(type: ScanType): (ScanDetails) -> Boolean = { it.type == type }
+/** Half the frames is enough: the phone may lose the spot for a moment, or as you reach for Stop. */
+private fun unmarked(scan: TestEvent.Recorded): String? {
+    val target =
+        when (scan.details.type) {
+            ScanType.EMPTY_BOWL -> return null
 
-internal fun notesSay(text: String): (ScanDetails) -> Boolean = { it.notes.contains(text, ignoreCase = true) }
+            // nothing in it to mark, and shiny steel often has no depth
+            ScanType.OTHER -> "object"
+
+            else -> "dough"
+        }
+    return if (scan.markedFrames * 2 >= scan.frames) null else "the $target wasn't marked; tap it before recording"
+}
 
 /** The number of separate numbers in the notes, such as 3 in "20.1 x 14 x 6,5 cm". */
 internal fun numbersIn(notes: String): Int = Regex("""\d+([.,]\d+)?""").findAll(notes).count()

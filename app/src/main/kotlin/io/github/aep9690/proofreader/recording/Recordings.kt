@@ -60,10 +60,9 @@ class Recordings(
     /**
      * Publishes files left pending by a recording the app never finished (it crashed or was
      * killed). Android would otherwise delete them after about a week. Call before the first
-     * recording of a process: a running recording's files are pending too. Returns whether there
-     * were any.
+     * recording of a process: a running recording's files are pending too.
      */
-    fun recoverUnfinished(): Boolean {
+    fun recoverUnfinished() {
         val query =
             Bundle().apply {
                 putString(
@@ -95,7 +94,6 @@ class Recordings(
             }
         }
         failure?.let { throw it }
-        return !pending.isNullOrEmpty()
     }
 
     fun delete(recording: RecordingSummary) {

@@ -10,7 +10,7 @@ internal class Step(
 )
 
 /**
- * A test for the user to run, shown on the To do tab.
+ * A test for the user to run, listed on the To do screen.
  *
  * [id] is stored in recordings and with the ticked steps; don't change it. Add new steps at the
  * end, because ticks are remembered by position.
@@ -22,8 +22,8 @@ internal enum class Experiment(
     val goal: String,
     val requirements: List<String>,
     val steps: List<Step>,
-    /** Selected when the experiment starts; null leaves the choice to the user. */
-    val scanType: ScanType?,
+    /** Selected at the start, unless the next step's check asks for another. */
+    val scanType: ScanType,
 ) {
     PHONE_CHECK(
         id = "phone_check",
@@ -42,14 +42,12 @@ internal enum class Experiment(
                     "The four number fields fit side by side, and you can read their labels. Tapping a label opens " +
                         "the keyboard.",
                 ),
-                Step("Tap the object, then record for 10 seconds and stop.", scan(seconds = 8)),
+                Step(
+                    "Tap the object. Record for 10 seconds while you move slowly around it, then stop.",
+                    scan(seconds = 8, type = null),
+                ),
                 Step("Tap Dough is ready twice.", on(TestEvent.ReadySaved)),
                 Step("Go to the home screen, then come back to the app.", on(TestEvent.CameraBack)),
-                Step(
-                    "Start another recording. After 10 seconds, force-stop the app: hold its icon, App info, " +
-                        "Force stop. Then open it again.",
-                    on(TestEvent.Recovered),
-                ),
                 Step("Delete these test recordings from the list on the Scan page."),
             ),
         scanType = ScanType.OTHER,
@@ -70,12 +68,16 @@ internal enum class Experiment(
                 Step("Measure the box's length, width and height to the millimetre."),
                 Step("Lay it on the bare counter, away from the wall."),
                 Step(
-                    "Tap the top of the box and type its three sizes in Notes. Record one slow circle from 25 to " +
-                        "40 cm away. Come down low on one stretch, so the camera sees the sides. Do this 3 times.",
+                    "Tap the top of the box and type its three sizes in Notes. Record a slow 30-second circle from " +
+                        "25 to 40 cm away, coming down low on one stretch so the camera sees the sides. Do all of " +
+                        "this 3 times, because Stop clears the mark and the notes.",
                     scan(
                         seconds = 25,
+                        type = ScanType.OTHER,
                         needed = 3,
-                        missing = { if (numbersIn(it.notes) < BOX_SIZES) "type all three sizes in Notes" else null },
+                        missing = { details, _ ->
+                            if (numbersIn(details.notes) < BOX_SIZES) "type all three sizes in Notes" else null
+                        },
                     ),
                 ),
             ),
@@ -90,9 +92,9 @@ internal enum class Experiment(
         steps =
             listOf(
                 Step(
-                    "Put the empty bowl on the bare counter and tap its middle. Record 2 slow circles. Shiny steel " +
-                        "may not scan well, and that is worth knowing too.",
-                    scan(seconds = 25, needed = 2, mine = ofType(ScanType.EMPTY_BOWL)),
+                    "Put the empty bowl on the bare counter. Make 2 recordings, each one slow circle of about 30 " +
+                        "seconds. Shiny steel may not scan well, and that is worth knowing too.",
+                    scan(seconds = 25, type = ScanType.EMPTY_BOWL, needed = 2),
                 ),
                 Step("Put the bowl on the scale and set it to zero."),
                 Step(
@@ -120,18 +122,19 @@ internal enum class Experiment(
             listOf(
                 Step("Stick the tape on the rim, on the side facing you."),
                 Step(
-                    "Tap the dough and type \"side 1\" in Notes. Record a slow half circle around the " +
-                        "side you can reach.",
-                    scan(seconds = 12, mine = notesSay("side 1")),
+                    "Tap the dough and type \"side 1\" in Notes. Record a slow half circle of about 15 seconds " +
+                        "around the side you can reach.",
+                    scan(seconds = 12, type = ScanType.OTHER, notes = "side 1"),
                 ),
                 Step("Turn the bowl half way round, so the tape is at the back. Don't record while it turns."),
                 Step(
                     "Tap the dough again and type \"side 2\" in Notes. Record the same half circle.",
-                    scan(seconds = 12, mine = notesSay("side 2")),
+                    scan(seconds = 12, type = ScanType.OTHER, notes = "side 2"),
                 ),
                 Step(
-                    "Pull the bowl away from the wall. Tap the dough, type \"full\" in Notes and record a full circle.",
-                    scan(seconds = 25, mine = notesSay("full")),
+                    "Pull the bowl away from the wall. Tap the dough again, type \"full\" in Notes and record a " +
+                        "full circle of about 30 seconds.",
+                    scan(seconds = 25, type = ScanType.OTHER, notes = "full"),
                 ),
             ),
         scanType = ScanType.OTHER,
@@ -146,27 +149,38 @@ internal enum class Experiment(
             listOf(
                 Step("Weigh the dough. Take the temperature of its middle, and of the air near the bowl."),
                 Step(
-                    "Type the weight and temperatures, and the recipe and mixing time in Notes. Tap the dough and " +
-                        "record 2 scans with type Start.",
-                    scan(seconds = 25, needed = 2, mine = ofType(ScanType.START), missing = ::missingAtStart),
+                    "Type the weight, both temperatures, and in Notes the recipe and mixing time. Tap the dough and " +
+                        "record a slow 30-second circle with type Start. Then tap it again and record another.",
+                    scan(
+                        seconds = 25,
+                        type = ScanType.START,
+                        needed = 2,
+                        missing = { details, passes -> if (passes == 0) missingAtStart(details) else null },
+                    ),
                 ),
                 Step(
-                    "Change the type to Rising. Record a scan every 15 minutes, in the same place, with both " +
-                        "temperatures. At least 3.",
-                    scan(seconds = 25, needed = 3, mine = ofType(ScanType.RISING), missing = ::missingTemperature),
+                    "Change the type to Rising. Every 15 minutes, tap the dough, type both temperatures and record " +
+                        "the same circle from the same place. At least 3 times.",
+                    scan(
+                        seconds = 25,
+                        type = ScanType.RISING,
+                        needed = 3,
+                        missing = { details, _ -> missingTemperature(details) },
+                    ),
                 ),
                 Step(
                     "Judge the dough as you normally would. The moment you would call it done, tap " +
                         "Dough is ready twice.",
-                    on(TestEvent.ReadySaved),
+                    on(TestEvent.ReadySaved, ScanType.RISING), // until then, more scans are still of the rise
                 ),
                 Step(
-                    "Record 2 last scans with type Done.",
-                    scan(seconds = 25, needed = 2, mine = ofType(ScanType.DONE)),
+                    "Change the type to Done and record the same circle twice. Tap the dough before each.",
+                    scan(seconds = 25, type = ScanType.DONE, needed = 2),
                 ),
                 Step(
-                    "Put the dough on the bare counter. Record it with type Other and \"on counter\" in Notes.",
-                    scan(seconds = 25, mine = { it.type == ScanType.OTHER && notesSay("counter")(it) }),
+                    "Put the dough on the bare counter. Change the type to Other, tap the dough, type \"on counter\" " +
+                        "in Notes and record the same circle.",
+                    scan(seconds = 25, type = ScanType.OTHER, notes = "counter"),
                 ),
                 Step("After baking, tell Claude how it turned out: under, right or over."),
             ),
@@ -176,10 +190,10 @@ internal enum class Experiment(
 
 private const val BOX_SIZES = 3
 
-private fun missingAtStart(details: ScanDetails): String? =
+internal fun missingAtStart(details: ScanDetails): String? =
     if (details.doughWeightG == null) "type the dough's weight" else missingTemperature(details)
 
-private fun missingTemperature(details: ScanDetails): String? =
+internal fun missingTemperature(details: ScanDetails): String? =
     when {
         details.temperatures.doughC == null -> "type the dough's temperature"
         details.temperatures.ambientC == null -> "type the air's temperature"

@@ -8,17 +8,28 @@ we can measure.
 Plan: a **rigid object of known volume first** (separates camera error from dough effects), then
 real dough.
 
-## The To do tab
+## The To do screen
 
-The app lists the tests to run on its *To do* tab, one subtab each, with steps to tick off
-(`app/.../ui/Experiment.kt`). *Start* goes to the scan page and picks the scan type. Until you tap
-*End test*, recordings and ready marks are saved with the test's id. The sections below have more
+The app lists the tests to run under *Settings* (the icon at the top right) > *To do*. Tap a test for
+its goal, requirements and steps to tick off (`app/.../ui/Experiment.kt`). *Start* goes back to the
+scan page and picks the scan type. Until you tap *End test*, recordings and ready marks are saved
+with the test's id, and *see steps* on the scan page opens the test. The sections below have more
 detail.
 
 Where it can tell reliably, the phone ticks a step itself (`ui/Check.kt`): for example after a
-recording that was long enough, kept tracking, had the dough marked, and has the weight or
-temperatures the step asks for. If a recording doesn't count, the step says why. Tap a step to tick
-it whatever the phone found, or to start that step over.
+recording that was long enough, never went more than 5 seconds without depth, had the dough marked
+in at least half of its frames (an empty bowl needs no mark), and has the weight or temperatures
+the step asks for. If a recording doesn't count, the step says why. If its scan type or notes fit
+no step at all, the test says that above its steps.
+
+Tap a step to tick it whatever the phone found; tap again to go back to the phone's count. Tapping
+a step the phone ticked starts that step over. *Start over* clears the whole test and needs a
+second tap.
+
+Optional, from a computer: check that a recording survives the app being killed. During a
+recording, run `adb shell am force-stop io.github.aep9690.proofreader`, then open the app again.
+The recording should be in the list, complete up to about a second before. (Leaving the app
+normally stops and saves the recording, so this can't be tested on the phone alone.)
 
 ## Recording a test object
 
@@ -126,7 +137,8 @@ uv run proofreader-rise --target 100 --check ~/Proofreader/rec-20261224-15*
 ```
 
 Give it the recordings of one rise, and add its `ready-…` folder if there is one. A ready mark
-from before the first scan, or more than 12 hours after the last, is left out. It measures each, fits a growth curve
+from before the first scan, or more than 12 hours after the last, is left out. So are recordings of
+type *Empty bowl* and *Other*, such as the dough on the bare counter. It measures each, fits a growth curve
 (`rust/core/src/rise.rs`), and prints the rise now and when it reaches the target, with a likely
 range (8 in 10). "Never" means that some likely curves level off before the target. `--check` hides
 the last scan and forecasts it from the ones before, to show how far off the forecasts are.
@@ -160,7 +172,7 @@ A folder `rec-<date>-<time>` per recording:
 
 | File | Contents |
 | --- | --- |
-| `meta.json` | `format_version`, `app_version`, `device`, `started_at` (UTC), `scan_type` (`empty_bowl`, `start_of_rise`, `rising`, `end_of_rise`, `other`), `experiment` (id of the test on the To do tab, `null` if none), `notes`, `dough_weight_g`, `ambient_temp_c`, `bowl_temp_c` and `dough_temp_c` (`null` if not given), `depth_mode` (`automatic` / `raw_depth_only`), `focus_mode` (`auto` / `fixed`), `camera` (`image_width`, `image_height`, `texture_width`, `texture_height`, `fps_min`, `fps_max`, `depth_sensor`, `stereo`, `camera_id`), `smooth_depth`, `snapshot_interval_ms`, `barometer` (sensor name, `null` if none), `depth_width`, `depth_height`, `frame_count`, `dropped_frames` (the last two are `null` if the app stopped before finishing; the frames saved up to about a second before that still load) |
+| `meta.json` | `format_version`, `app_version`, `device`, `started_at` (UTC), `scan_type` (`empty_bowl`, `start_of_rise`, `rising`, `end_of_rise`, `other`), `experiment` (id of the test on the To do screen, `null` if none), `notes`, `dough_weight_g`, `ambient_temp_c`, `bowl_temp_c` and `dough_temp_c` (`null` if not given), `depth_mode` (`automatic` / `raw_depth_only`), `focus_mode` (`auto` / `fixed`), `camera` (`image_width`, `image_height`, `texture_width`, `texture_height`, `fps_min`, `fps_max`, `depth_sensor`, `stereo`, `camera_id`), `smooth_depth`, `snapshot_interval_ms`, `barometer` (sensor name, `null` if none), `depth_width`, `depth_height`, `frame_count`, `dropped_frames` (the last two are `null` if the app stopped before finishing; the frames saved up to about a second before that still load) |
 | `frames.csv` | One row per saved frame: `index`, `frame_timestamp_ns`, `depth_timestamp_ns`, `smooth_timestamp_ns` (0 = none; always 0 since smoothed depth was dropped), camera-to-world pose `tx, ty, tz` (metres) and `qx, qy, qz, qw`, CPU-image intrinsics `fx, fy, cx, cy` with the `image_width, image_height` they refer to, GPU-texture intrinsics `tex_fx, tex_fy, tex_cx, tex_cy, tex_width, tex_height`, `snapshot` (1 if `snap-<index>.jpg` exists), and `pressure_hpa` (latest barometer reading in hPa; empty if none), `dough_x, dough_y, dough_z` (the tapped spot on the dough in the world frame, metres; empty if not marked or lost) |
 | `depth.u16` | Raw depth images back to back, `depth_height` × `depth_width` each, little-endian uint16 **millimetres**, 0 = no measurement |
 | `confidence.u8` | Matching confidence images, uint8, 0 (none) to 255 (high) |

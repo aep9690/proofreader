@@ -1,18 +1,18 @@
 package io.github.aep9690.proofreader.ui
 
-import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
+import io.github.aep9690.proofreader.recording.ScanType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Progress of the tests, and which one is running. Remembered between app starts. Main thread only. */
 internal class TodoState(
-    private val form: ScanForm,
+    val form: ScanForm,
 ) {
     private val steps = mutableStateMapOf<Experiment, List<Progress>>()
 
@@ -22,18 +22,23 @@ internal class TodoState(
     /** What happened before [load] was done. */
     private val early = mutableListOf<TestEvent>()
 
+    /** The experiment the last recording was filed under, if none of its steps asked for such a recording. */
+    var unmatched by mutableStateOf<Experiment?>(null)
+        private set
+
     /** The experiment new recordings belong to. */
     val running: Experiment? get() = form.experiment
 
     /** Changing the experiment during a recording would file it under the wrong one. */
     val canChange: Boolean get() = store != null && !form.recording
 
-    suspend fun load(context: Context) {
+    /** [open] and reading the file block, so they run off the main thread. */
+    suspend fun load(open: () -> SharedPreferences) {
         if (store != null) return
         val (prefs, values) =
             withContext(Dispatchers.IO) {
-                val prefs = context.getSharedPreferences("todo", Context.MODE_PRIVATE)
-                prefs to prefs.all // waits for the file, so not on the main thread
+                val prefs = open()
+                prefs to prefs.all
             }
         Experiment.entries.forEach { steps[it] = Progress.load(values[it.id] as? String, it.steps.size) }
         form.experiment = Experiment.entries.find { it.id == values[RUNNING] }
@@ -45,6 +50,10 @@ internal class TodoState(
     fun progress(experiment: Experiment): List<Progress> =
         steps[experiment] ?: Progress.load(null, experiment.steps.size)
 
+    /** How many steps are ticked. */
+    fun ticked(experiment: Experiment): Int =
+        progress(experiment).zip(experiment.steps).count { (p, step) -> p.isTicked(step) }
+
     fun toggle(
         experiment: Experiment,
         step: Int,
@@ -54,7 +63,10 @@ internal class TodoState(
     )
 
     /** Starts the experiment over. */
-    fun clear(experiment: Experiment) = save(experiment, Progress.load(null, experiment.steps.size))
+    fun clear(experiment: Experiment) {
+        if (unmatched == experiment) unmatched = null
+        save(experiment, Progress.load(null, experiment.steps.size))
+    }
 
     /**
      * Lets an experiment's checks judge what happened: the one a recording was filed under, which
@@ -67,6 +79,9 @@ internal class TodoState(
         }
         val id = if (event is TestEvent.Recorded) event.details.experiment else running?.id
         val experiment = Experiment.entries.find { it.id == id } ?: return
+        if (event is TestEvent.Recorded) {
+            unmatched = experiment.takeIf { it.steps.none { step -> step.check?.claims(event) == true } }
+        }
         save(experiment, progress(experiment).zip(experiment.steps) { p, step -> p.after(event, step) })
     }
 
@@ -79,11 +94,23 @@ internal class TodoState(
         prefs.edit { putString(experiment.id, Progress.save(progress)) }
     }
 
+    /** Starts [experiment], or carries on with it: then a scan type already chosen stays. */
     fun start(experiment: Experiment) {
-        if (!canChange) return
-        experiment.scanType?.let { form.scanType = it }
-        run(experiment)
+        val type = nextScanType(experiment)
+        if (experiment == running) {
+            form.scanType = form.scanType ?: type
+        } else if (canChange) {
+            form.scanType = type
+            run(experiment)
+        }
     }
+
+    /** What the next open step asks for: after a restart in mid-rise, Start would be wrong. */
+    private fun nextScanType(experiment: Experiment): ScanType =
+        progress(experiment)
+            .zip(experiment.steps)
+            .firstNotNullOfOrNull { (p, step) -> step.check?.scanType.takeUnless { p.isTicked(step) } }
+            ?: experiment.scanType
 
     fun stop() {
         if (canChange) run(null)

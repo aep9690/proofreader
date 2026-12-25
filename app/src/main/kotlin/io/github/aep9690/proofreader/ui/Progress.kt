@@ -11,27 +11,31 @@ internal data class Progress(
 ) {
     fun isTicked(step: Step): Boolean = byHand || (step.check != null && passes >= step.check.needed)
 
-    /** The user's tap: ticks the step whatever the phone found, or starts it over. */
-    fun toggled(step: Step): Progress = if (isTicked(step)) Progress() else copy(byHand = true, problem = null)
+    /** The user's tap: ticks the step whatever the phone found, takes that back, or starts the step over. */
+    fun toggled(step: Step): Progress =
+        when {
+            byHand -> copy(byHand = false)
+            isTicked(step) -> Progress()
+            else -> copy(byHand = true, problem = null)
+        }
 
+    /** The phone keeps counting under a tick by hand. */
     fun after(
         event: TestEvent,
         step: Step,
-    ): Progress =
-        if (isTicked(step)) {
-            this
-        } else {
-            when (val verdict = step.check?.judge(event)) {
-                null -> this
-                Verdict.Pass -> copy(passes = passes + 1, problem = null)
-                is Verdict.Fail -> copy(problem = verdict.reason)
-            }
+    ): Progress {
+        val check = step.check?.takeIf { passes < it.needed }
+        return when (val verdict = check?.judge(event, passes)) {
+            null -> this
+            Verdict.Pass -> copy(passes = passes + 1, problem = null)
+            is Verdict.Fail -> if (byHand) this else copy(problem = verdict.reason)
         }
+    }
 
     companion object {
-        /** For example "0,2,h": nothing yet, 2 passes, ticked by hand. */
+        /** For example "0,2,1h": nothing yet, 2 passes, 1 pass and ticked by hand. */
         fun save(steps: List<Progress>): String =
-            steps.joinToString(",") { if (it.byHand) BY_HAND else it.passes.toString() }
+            steps.joinToString(",") { "${it.passes}${if (it.byHand) BY_HAND else ""}" }
 
         /** Reads what [save] wrote; anything else counts as not done. Always returns [count] steps. */
         fun load(
@@ -40,8 +44,11 @@ internal data class Progress(
         ): List<Progress> {
             val parts = text.orEmpty().split(',')
             return List(count) {
-                val part = parts.getOrNull(it)
-                Progress(passes = part?.toIntOrNull()?.coerceAtLeast(0) ?: 0, byHand = part == BY_HAND)
+                val part = parts.getOrElse(it) { "" }
+                Progress(
+                    passes = part.removeSuffix(BY_HAND).toIntOrNull()?.coerceAtLeast(0) ?: 0,
+                    byHand = part.endsWith(BY_HAND),
+                )
             }
         }
 

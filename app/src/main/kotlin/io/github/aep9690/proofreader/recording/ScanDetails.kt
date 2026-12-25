@@ -18,7 +18,7 @@ data class ScanDetails(
     val notes: String = "",
     val doughWeightG: Double? = null,
     val temperatures: Temperatures = Temperatures(),
-    /** Id of the experiment on the To do tab it belongs to; null if none. */
+    /** Id of the experiment on the To do screen it belongs to; null if none. */
     val experiment: String? = null,
 )
 
