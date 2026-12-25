@@ -30,8 +30,9 @@ internal class ScanForm {
     /** The experiment recordings belong to; set through [TodoState]. */
     var experiment by mutableStateOf<Experiment?>(null)
 
-    /** Set by the capture while it records. */
-    var recording by mutableStateOf(false)
+    /** Kept here because it must outlive the activity. */
+    val turns = RecordingTurns()
+    val recording: Boolean get() = turns.recording
     val notes = TextFieldState()
     val weight = TextFieldState()
     val ambientF = TextFieldState()
@@ -76,13 +77,19 @@ internal class ScanForm {
         temperatureFields.filter(::isValidTemperature).forEach { it.clearText() }
     }
 
-    /** Clears notes and temperatures, and returns a function that puts them back. */
-    fun takeMomentary(): () -> Unit {
+    /**
+     * Clears notes and temperatures, and returns a function that puts them back. While the next
+     * recording runs it does nothing and returns false: they would be saved with that one.
+     */
+    fun takeMomentary(): () -> Boolean {
         val taken = (temperatureFields + notes).map { it to it.text.toString() }
         clearMomentary()
         return {
             // Anything typed since then stays.
-            taken.forEach { (field, text) -> if (field.text.isEmpty()) field.setTextAndPlaceCursorAtEnd(text) }
+            if (!recording) {
+                taken.forEach { (field, text) -> if (field.text.isEmpty()) field.setTextAndPlaceCursorAtEnd(text) }
+            }
+            !recording
         }
     }
 
