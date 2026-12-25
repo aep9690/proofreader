@@ -126,8 +126,10 @@ pub fn estimate_rise(
         arrivals.push((arrival.unwrap_or(f64::INFINITY), weight));
     }
     let total: f64 = arrivals.iter().map(|a| a.1).sum();
-    let reached = arrivals.iter().filter(|a| a.0.is_finite());
-    let target_chance = reached.map(|a| a.1).sum::<f64>() / total;
+    let reached = arrivals
+        .iter()
+        .map(|a| if a.0.is_finite() { a.1 } else { 0.0 });
+    let target_chance = reached.sum::<f64>() / total;
     Ok(RiseEstimate {
         start_volume_m3: likely_range(starts).middle,
         rise: likely_range(rises),
@@ -305,6 +307,8 @@ mod tests {
         let e = estimate(&scans(&times, &[]), 4.0);
         assert!(e.target_chance < 0.05, "{e:?}");
         assert!(e.target_time_h.middle.is_infinite());
+        let absurd = estimate(&scans(&times, &[]), 1e6).target_chance;
+        assert_eq!(absurd.to_bits(), 0, "not plain zero: {absurd}");
         let end = TRUTH.rise(f64::INFINITY);
         assert!((e.final_rise.middle - end).abs() < 0.15, "{end} {e:?}");
     }
@@ -470,7 +474,7 @@ mod tests {
     /// percentiles must come true, within three standard deviations for this many doughs.
     #[test]
     fn ranges_hold_the_truth_as_often_as_they_say() {
-        const COUNT: u32 = 300;
+        const COUNT: u32 = 1000;
         let seeds: Vec<u64> = (1..=u64::from(COUNT)).collect();
         let doughs = in_parallel(&seeds, |seed| {
             let scans = 1 + u32::try_from(seed % 6).unwrap();
@@ -487,6 +491,7 @@ mod tests {
         };
         check("rise in range", 0.8, &|(t, e)| holds(t.rise, e.rise));
         check("rise below low", 0.1, &|(t, e)| t.rise < e.rise.low);
+        check("rise above high", 0.1, &|(t, e)| t.rise > e.rise.high);
         check("rise below middle", 0.5, &|(t, e)| t.rise < e.rise.middle);
         // Not the high end: it is often infinite, and then nothing is above it.
         check("doubled before low", 0.1, &|(t, e)| {

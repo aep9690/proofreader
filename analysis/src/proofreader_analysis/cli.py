@@ -156,7 +156,7 @@ def _load_bake(folders: list[Path]) -> tuple[list[Recording], list[tuple[str, di
     """Load recordings, oldest first, and ready marks with their names; report what can't be."""
     recs: list[tuple[datetime, Recording]] = []
     marks: list[tuple[str, dict[str, Any]]] = []
-    for folder in folders:
+    for folder in {f.resolve(): f for f in folders}.values():  # each only once
         try:
             ready = load_ready(folder)
             if ready is not None:
@@ -192,9 +192,9 @@ def _when(hours: tuple[float, float, float]) -> str:
     if math.isinf(low):
         return "probably never (less than a 1 in 10 chance)"
     if math.isinf(middle):
-        return f"probably never, and at the earliest around {low:.0f} min"
+        return f"may never get there; likely not before {low:.0f} min"
     if math.isinf(high):
-        return f"at {middle:.0f} min (likely not before {low:.0f} min, and maybe never)"
+        return f"at {middle:.0f} min (likely not before {low:.0f} min; may never get there)"
     return f"at {middle:.0f} min (likely {low:.0f} to {high:.0f} min)"
 
 
@@ -218,7 +218,8 @@ def _check(bake: Bake) -> None:
                 f", {abs(error)} min too {'late' if error > 0 else 'early'}" if error else ", right"
             )
         print(f"{then} {_when(forecast)}{off}")
-    print(
-        "  The likely times are for the dough's true size, but the last scan is itself a bit off.\n"
-        "  So expect about 1 in 4 of them to miss it, not 1 in 5."
-    )
+    if any(forecast for _, forecast in forecasts):
+        print(
+            "  The likely times are for the dough's true size, but the last scan is itself a bit "
+            "off.\n  So expect about 1 in 4 of them to miss it, not 1 in 5."
+        )

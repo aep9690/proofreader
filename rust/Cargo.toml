@@ -65,6 +65,6 @@ debug = true
 [profile.dev.package."*"]
 opt-level = 2
 
-# The rise tests simulate hundreds of doughs: a few seconds instead of a minute.
+# The rise tests simulate a thousand doughs: a few seconds instead of a minute.
 [profile.test.package.proofreader-core]
-opt-level = 1
+opt-level = 2

@@ -163,6 +163,23 @@ def test_check_skips_only_the_forecast_it_cannot_make(
     assert "about 1 in 4" in out
 
 
+def test_check_explains_the_misses_only_with_a_forecast(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(tmp_path, monkeypatch, [1.3, 1.0], "--check") == 0
+    out = capsys.readouterr().out
+    assert "forecast at   0 min: skipped" in out
+    assert "1 in 4" not in out
+
+
+def test_counts_a_recording_given_twice_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    again = str(tmp_path / "scan0" / ".." / "scan1")
+    assert run(tmp_path, monkeypatch, [1.0, 1.2], again) == 0
+    assert capsys.readouterr().out.count("30 min  1.20 L") == 1
+
+
 def test_check_needs_an_earlier_scan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -174,8 +191,8 @@ def test_check_needs_an_earlier_scan(
     ("hours", "message"),
     [
         ((1, 1.5, 2), "at 90 min (likely 60 to 120 min)"),
-        ((1, 1.5, math.inf), "at 90 min (likely not before 60 min, and maybe never)"),
-        ((1, math.inf, math.inf), "probably never, and at the earliest around 60 min"),
+        ((1, 1.5, math.inf), "at 90 min (likely not before 60 min; may never get there)"),
+        ((1, math.inf, math.inf), "may never get there; likely not before 60 min"),
         ((math.inf, math.inf, math.inf), "probably never (less than a 1 in 10 chance)"),
     ],
 )
@@ -194,7 +211,7 @@ def test_rejects_a_target_that_is_no_rise(target: str, capsys: pytest.CaptureFix
 @pytest.mark.parametrize(
     ("meta", "reason"),
     [
-        ({"started_at": "2026-12-29T20:00:00Z"}, "within 96 hours of the first scan, got 120.0"),
+        ({"started_at": "2026-12-29T20:00:00Z"}, "within 96 hours of the first scan"),
         ({"dough_temp_c": 77}, "implausible temperature: 77 °C"),
         ({"dough_temp_c": "warm"}, "dough_temp_c is not a number: 'warm'"),
     ],
@@ -221,6 +238,18 @@ def test_names_the_ready_mark_with_a_bad_value(
     (ready / "ready.json").write_text(json.dumps(mark), encoding="utf-8")
     assert run(tmp_path, monkeypatch, [1.0, 1.2], str(ready)) == 1
     assert "ready: implausible temperature: 77 °C" in capsys.readouterr().out
+
+
+def test_skips_a_recording_with_damaged_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    empty = recorded(tmp_path / "empty", "20:10:00")
+    (empty / "meta.json").write_text("[]", encoding="utf-8")
+    options = (str(empty),)
+    assert run(tmp_path, monkeypatch, [1.0, 1.2], *options, depth_width=None) == 0
+    out = capsys.readouterr().out
+    assert "empty: skipped: meta.json has no format version" in out
+    assert "scan1: skipped: meta.json has no usable depth image size" in out
 
 
 def test_skips_a_recording_without_a_usable_time(

@@ -5,6 +5,8 @@ A recording is a folder::
     meta.json          format version, device, depth image size; v2: notes and capture settings;
                        v3: barometer name; v4: scan type, dough weight and temperature;
                        v5: air and bowl temperature; v6: experiment
+    meta-start.json    the same as known at the start, used if meta.json is missing or cut short
+                       (the app was killed or storage ran out); not in older recordings
     frames.csv         one row per frame: timestamps, camera pose, camera intrinsics;
                        v3: air pressure (hPa, NaN without a barometer);
                        v4: the tapped spot on the dough (world metres, NaN if not marked)
@@ -149,12 +151,19 @@ def load_recording(path: str | Path) -> Recording:
     ``ValueError`` if no frame was saved at all.
     """
     root = Path(path).expanduser()
-    meta = json.loads((root / "meta.json").read_text(encoding="utf-8"))
+    meta = _load_meta(root)
     version = meta.get("format_version")
     if version not in _COLUMNS:
-        msg = f"unsupported recording format {version!r} (expected 1 to {FORMAT_VERSION})"
+        msg = (
+            "meta.json has no format version"
+            if version is None
+            else f"unsupported recording format {version!r} (expected 1 to {FORMAT_VERSION})"
+        )
         raise ValueError(msg)
-    width, height = int(meta["depth_width"]), int(meta["depth_height"])
+    width, height = meta.get("depth_width"), meta.get("depth_height")
+    if not (isinstance(width, int) and isinstance(height, int) and min(width, height) > 0):
+        msg = f"meta.json has no usable depth image size: {width!r} x {height!r}"
+        raise ValueError(msg)
 
     lines = (root / "frames.csv").read_text(encoding="utf-8").splitlines(keepends=True)
     lines = [line for line in lines if line.endswith("\n")]
@@ -186,6 +195,17 @@ def load_recording(path: str | Path) -> Recording:
         confidence=conf[: n * pixels].reshape(n, height, width),
         smooth_mm=None if smooth is None else smooth[: n * pixels].reshape(n, height, width),
     )
+
+
+def _load_meta(root: Path) -> dict[str, Any]:
+    """Read ``meta.json``, or ``meta-start.json`` if the app never finished the former."""
+    try:
+        return dict(json.loads((root / "meta.json").read_text(encoding="utf-8")))
+    except (FileNotFoundError, ValueError):
+        start = root / "meta-start.json"
+        if not start.exists():
+            raise
+        return dict(json.loads(start.read_text(encoding="utf-8")))
 
 
 def _float_column(frames: npt.NDArray[np.void], name: str) -> npt.NDArray[np.void]:
