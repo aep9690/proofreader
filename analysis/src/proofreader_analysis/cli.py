@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import proofreader_core
 
 from proofreader_analysis.bowl import load_bowl
 from proofreader_analysis.dough import measure_dough
@@ -24,9 +25,16 @@ from proofreader_analysis.rise import Bake, load_ready, started
 if TYPE_CHECKING:
     from datetime import datetime
 
-    from proofreader_core import Bowl
+    from proofreader_core import Bowl, BowlVolume, DoughVolume
 
     from proofreader_analysis.recording import Recording
+
+
+_NOT_THE_DOUGH = {"empty_bowl", "other"}
+"""Scan types left out of a rise. *Other* is also used for test objects and half scans."""
+
+_GRAMS = (50, 20_000)
+"""Weights the app accepts."""
 
 
 def ply_main(argv: list[str] | None = None) -> int:
@@ -70,6 +78,7 @@ def volume_main(argv: list[str] | None = None) -> int:
         type=Path,
         help="file with the bowl's sizes, to leave out the space under the dough",
     )
+    _add_weight_option(parser)
     args = parser.parse_args(argv)
 
     try:
@@ -80,7 +89,8 @@ def volume_main(argv: list[str] | None = None) -> int:
     failed = False
     for folder in args.recordings:
         try:
-            dough = measure_dough(load_recording(folder), bowl)
+            rec = load_recording(folder)
+            dough = measure_dough(rec, bowl)
         except (OSError, ValueError) as e:
             print(f"{folder.name}: {e}")
             failed = True
@@ -92,6 +102,7 @@ def volume_main(argv: list[str] | None = None) -> int:
         )
         if abs(first - second) > 0.25 * dough.volume_m3 * 1000:
             print("  warning: the two halves of the sweep disagree, so don't trust this volume")
+        inside = None
         if bowl is not None:
             try:
                 inside = bowl.dough_volume(dough)
@@ -111,6 +122,8 @@ def volume_main(argv: list[str] | None = None) -> int:
                         "the wall, check the counter and base_height_mm: 2 cm off changes the "
                         "volume by up to 45%"
                     )
+        if bowl is None or inside is not None:
+            _print_weight(rec, _weight(rec, args.weight), dough, inside, expected=True)
         if args.ply is not None:
             args.ply.mkdir(parents=True, exist_ok=True)
             x, height, z = np.frombuffer(dough.points, dtype="<f4").reshape(-1, 3).T
@@ -145,6 +158,7 @@ def rise_main(argv: list[str] | None = None) -> int:
         help="file with the bowl's sizes, as for proofreader-volume; "
         "start, rising and done scans must then all be in that bowl",
     )
+    _add_weight_option(parser)
     args = parser.parse_args(argv)
 
     try:
@@ -155,7 +169,7 @@ def rise_main(argv: list[str] | None = None) -> int:
     target = args.target / 100
     recs, marks = _load_bake(args.recordings)
     try:
-        bake, ranges = _measure_bake(recs, bowl, target)
+        bake, ranges = _measure_bake(recs, bowl, target, args.weight)
     except ValueError as e:
         print(e)
         return 1
@@ -197,7 +211,7 @@ def rise_main(argv: list[str] | None = None) -> int:
 
 
 def _measure_bake(
-    recs: list[Recording], bowl: Bowl | None, target: float
+    recs: list[Recording], bowl: Bowl | None, target: float, weight: float | None
 ) -> tuple[Bake | None, list[tuple[float, float]]]:
     """Measure the recordings that can be used, and print each result.
 
@@ -208,7 +222,7 @@ def _measure_bake(
     ranges: list[tuple[float, float]] = []
     for rec in recs:
         name = rec.path.name
-        if rec.scan_type in {"empty_bowl", "other"}:
+        if rec.scan_type in _NOT_THE_DOUGH:
             where = "" if bowl is None else ", so not taken to be dough in the bowl"
             print(f"{name}: skipped: type {rec.scan_type}{where}")
             continue
@@ -216,6 +230,7 @@ def _measure_bake(
             print(f"{name}: skipped: it has no scan type, so it may not be in the bowl")
             continue
         note = ""
+        inside = None
         try:
             dough = measure_dough(rec, bowl)
             volume = dough.volume_m3
@@ -241,7 +256,70 @@ def _measure_bake(
             msg = f"{name}: {e}"
             raise ValueError(msg) from e
         print(f"{name}: {hours * 60:4.0f} min  {volume * 1000:.2f} L{note}")
+        before, weight = weight, _weight(rec, weight)  # the dough is the same in later scans
+        if before is not None and weight is not None and weight != before:
+            print(f"  the weight is now {weight:.0f} g, was {before:.0f} g: is it the same dough?")
+        _print_weight(rec, weight, dough, inside)
     return bake, ranges
+
+
+def _add_weight_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--weight",
+        type=_grams,
+        help="the dough's weight in grams, for recordings that don't have it; "
+        "not used for scan types empty bowl and other",
+    )
+
+
+def _weight(rec: Recording, otherwise: float | None) -> float | None:
+    """Return the dough's weight; None if there is none, or the scan may not be of the dough."""
+    if rec.scan_type in _NOT_THE_DOUGH:
+        return None
+    grams = rec.meta.get("dough_weight_g")
+    if grams is None:
+        return otherwise
+    low, high = _GRAMS
+    if isinstance(grams, int | float) and low <= grams <= high:
+        return float(grams)
+    print(
+        f"  ignoring the recording's weight: dough_weight_g must be {low} to {high} grams, "
+        f"got {grams!r:.20}"
+    )
+    return otherwise
+
+
+def _print_weight(
+    rec: Recording,
+    grams: float | None,
+    dough: DoughVolume,
+    inside: BowlVolume | None,
+    *,
+    expected: bool = False,
+) -> None:
+    """Warn if the volume doesn't fit the dough's weight; if ``expected``, say what would."""
+    if grams is None:
+        return
+    fresh = rec.scan_type == "start_of_rise"
+    try:
+        check = proofreader_core.check_weight(grams, dough.volume_m3, inside, fresh=fresh)
+    except ValueError as e:
+        print(f"  can't check the weight: {e}")
+        return
+    if expected:
+        print(f"  by weight: {grams:.0f} g of fresh dough is about {check.fresh_m3 * 1000:.2f} L")
+    wrong = "weight" if inside is None else "weight or the bowl file"
+    causes = f"the counter may be at the wrong height, or the {wrong} is wrong"
+    if check.too_small:
+        print(
+            f"  warning: too small for {grams:.0f} g of dough: the scan may have missed part of it "
+            f"(scan again), {causes}"
+        )
+    if check.too_large:
+        print(
+            f"  warning: too large for {grams:.0f} g of fresh dough: it may have risen already, "
+            f"{causes}"
+        )
 
 
 def _with_hidden_air(
@@ -282,6 +360,18 @@ def _load_bake(folders: list[Path]) -> tuple[list[Recording], list[tuple[str, di
             print(f"{folder.name}: skipped: {e}")
     recs.sort(key=lambda r: r[0])
     return [rec for _, rec in recs], marks
+
+
+def _grams(text: str) -> float:
+    try:
+        grams = float(text)
+    except ValueError:
+        grams = math.nan
+    low, high = _GRAMS
+    if not low <= grams <= high:
+        msg = f"must be {low} to {high} grams, got {text}"
+        raise argparse.ArgumentTypeError(msg)
+    return grams
 
 
 def _percent(text: str) -> float:

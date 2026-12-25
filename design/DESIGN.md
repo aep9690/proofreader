@@ -62,7 +62,7 @@ See `flow/screen-flow.md` for the full diagram. Numbered screens in `screens/png
   Dough that doesn't reach the wall yet has hidden air under its edge. That is estimated, and shown as a range.
 - Without a bowl's shape, and for **free-form dough**, the counter around it is the reference surface. In a bowl that counts the gap under the dough as dough.
 - **Two scans at the start**, because every later rise is relative to the starting volume. One scan is off by about 8 % on average (estimated from only two pairs of scans, 2026-12-24).
-- **Dough weight** is a cross-check on the starting volume: fresh dough holds little gas, so weight divided by its density gives the volume. The density still has to be measured (issue #37). In a bowl this only works once the bowl's shape is known (issue #28), because without it a scan also counts the gap under the dough.
+- **Dough weight** is a cross-check on the starting volume: fresh dough holds little gas, so weight divided by its density (about 1.06 kg/L, from published studies) gives the volume. The analysis tools warn if a scan doesn't fit it. It doesn't replace the scanned starting volume: in simulations that only helps with a known bowl, and if scans and density are right to about 10 %, which is still to be measured ([docs/SPIKE.md](../docs/SPIKE.md#the-doughs-weight)).
 - A scan is complete when enough of the way round has been seen, not after a set time. The bowl must stand still while recording, so it may only be turned while the scan is paused. Joining the halves is still to be tested (issue #34).
 - The user's tap on the dough tells the app which object to measure.
 - The app must say when it cannot measure reliably rather than guess.

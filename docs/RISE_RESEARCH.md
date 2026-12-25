@@ -1,6 +1,7 @@
-# Published rise rates
+# Published rise rates and dough density
 
-What the first guess in `rust/core/src/rise.rs` and the `Q10` in `warmth.rs` rest on. Past bakes of
+What the first guess in `rust/core/src/rise.rs`, the `Q10` in `warmth.rs` and the density in `weight.rs`
+rest on. Past bakes of
 the same recipe should replace the first guess.
 
 ## Result
@@ -69,6 +70,40 @@ slows, so it may be too fast for very warm dough.
 - **Salt:** 1.5 % salt cut gas production by "only about 9 %". The article calls that minor, and
   blames slower rising mostly on stiffer gluten ([Cargill][cargill]).
 
+## Density of fresh dough
+
+**1.06 kg/L for dough just mixed, before its first rise; 8 in 10 doughs from 0.96 to 1.17.** This is a judgement
+from the numbers below, not a measurement of the owner's dough. It is a gas-free density of 1.25 with
+15 % gas (6 to 23 %).
+
+| Study | Dough | Density, kg/L | Gas |
+|---|---|---|---|
+| [Campbell 1993][campbell], own dough | Lean, 61 % water, mixed at normal pressure | 1.18 frozen and thawed; about 1.145 unfrozen, which it says is "about 3% smaller"; gas-free 1.266–1.276, frozen and thawed | 7 % |
+| Same, from Chamberlain 1970 | Three flours, about 53–60 % water, three mixing speeds | 1.16–1.19; gas-free 1.25–1.28 | 6–9 % |
+| [Elmehdi 2004][elmehdi] | Lean, 63 % water, no yeast | 1.18 from its fitted line; gas-free 1.285 | 8 % |
+| Baker & Mize 1941, as quoted there | No yeast | 1.15; mixed under vacuum 1.25 | 8 % |
+| Junge 1981, as quoted by [a Kansas State thesis][ksu] | From early mixing to overmixed | 1.20 to 1.10 | |
+| [Raad 2025][raad], thesis | Lean, 57 % water, 2 % yeast, mixed in air | 1.06–1.07 from its gas share | 13–14 % |
+| Same, after 20 min rest and rolling out | | 0.93–0.95 from its gas share | 23–25 % |
+| [Kansas State thesis][ksu] | Yeasted, fermented, punched twice and moulded; X-ray | about 0.86, taking 1.25 gas-free | 31 % |
+
+- **Gas matters most.** Mixing alone leaves 6–15 %. Yeast then adds more: about 24 %
+  after a rest and rolling out, 31 % after a whole first rise and shaping. So this value suits a first rise scanned soon
+  after mixing. Before a second rise the dough is less dense than this says.
+- **Water matters little.** From the ingredients' densities (flour 1.45, water 1.00, salt 2.17, as in
+  Campbell), gas-free dough is 1.24 with 60 % water and 1.21 with 80 %. Measured values are 1–4 %
+  higher. Part of that may be flour taking up water; in Campbell's own dough the freezing
+  explains all of it.
+- **Butter, sugar, egg and milk** nearly cancel out: butter is lighter than dough and sugar heavier. The
+  same sum gives 1.25 for a cinnamon roll dough (per 100 flour: 45 milk, 12 egg, 12 butter, 12 sugar) and
+  1.23 with 25 butter and 20 sugar. For these four ingredients I used usual densities, not a source.
+- **Air in enriched dough is not known.** No measured density of one was found. More sugar meant less gas after
+  mixing ([Trinh 2015][trinh]), and shortening a lower density ([Mehta 2009][mehta]). A
+  [volume calculator][handy] says 1.06–1.11, without a source.
+
+To replace this: weigh a piece of the dough right after mixing, push it under water in a measuring jug, and
+divide its weight by the rise of the water.
+
 ## How often the ranges are right
 
 Each likely range should hold the truth for 80 % of doughs. Checked on 2,000 simulated doughs per
@@ -121,6 +156,8 @@ To print the numbers again, in `rust/`:
 - In full: Dalvi (in Portuguese) and the student experiment.
 - The passages quoted: King Arthur Baking.
 - Only the parts on the model: Martin.
+- Dough density, in full: Campbell 1993 (all 5 pages). Only the parts on density or gas: Elmehdi, Raad, the Kansas
+  State thesis. Abstract only: Trinh. Search excerpt only: Mehta.
 - Abstract only: Gally, Itoh, Slaa, Vucurovic. Search excerpt only: Gélinas (its abstract), Cargill.
   Romano 2007 was not read at all.
 
@@ -134,3 +171,10 @@ To print the numbers again, in `rust/`:
 [gelinas]: https://profils-profiles.science.gc.ca/en/publication/baking-tests-effect-sucrose-and-water-yeast-gassing-power
 [vucurovic]: https://scispace.com/papers/the-influence-of-table-salt-white-sugar-and-complex-bakery-33cf9eyvtn
 [cargill]: https://www.cargill.com/salt-in-perspective/salt-in-bread-dough
+[campbell]: https://www.cerealsgrains.org/publications/cc/backissues/1993/Documents/70_517.pdf
+[elmehdi]: https://www.physics.umanitoba.ca/~jhpage/PDF_Files/Elmehdi%20-%202004%20-%20CerealChem%20-%20Effect%20of%20Mixing%20Under%20Reduced%20Pressure%20on%20Mechanical%20Properties%20of%20Bread%20Dough.pdf
+[ksu]: https://krex.k-state.edu/server/api/core/bitstreams/c52caa33-075e-40f4-ae7b-ecf7dc4b7cb2/content
+[raad]: https://theses.fr/2025ONIR0011/document
+[trinh]: https://eprints.hud.ac.uk/id/eprint/22787/
+[mehta]: https://scispace.com/papers/ultrasonic-investigation-of-the-effect-of-vegetable-4s1r7m91cr
+[handy]: https://handychefdom.com/dough-volume-calculator/

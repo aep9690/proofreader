@@ -19,6 +19,7 @@ mod rise;
 mod scan;
 mod volume;
 mod warmth;
+mod weight;
 
 pub use bowl::{Bowl, BowlVolume, WaterStep};
 pub use error::CoreError;
@@ -31,6 +32,7 @@ pub use rise::{Likely, RiseEstimate, RiseScan, estimate_rise};
 pub use scan::{DoughScan, DoughVolume};
 pub use volume::{VolumeEstimate, percent_rise, volume_between};
 pub use warmth::{Reading, Temperatures};
+pub use weight::{WeightCheck, WeightFit, check_weight};
 
 /// Version of this crate, so the app and the analysis tools can report which
 /// algorithm build produced a result.

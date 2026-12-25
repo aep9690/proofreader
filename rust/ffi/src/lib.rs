@@ -90,11 +90,13 @@ impl From<proofreader_core::CoreError> for MeasureError {
             E::InvalidBowl(_) | E::BowlMismatch | E::DoughFloats => Self::InvalidBowl {
                 reason: e.to_string(),
             },
-            E::NoScans | E::InvalidTime(_) | E::InvalidTemperature(_) | E::InvalidTarget(_) => {
-                Self::InvalidRiseInput {
-                    reason: e.to_string(),
-                }
-            }
+            E::NoScans
+            | E::InvalidWeight(_)
+            | E::InvalidTime(_)
+            | E::InvalidTemperature(_)
+            | E::InvalidTarget(_) => Self::InvalidRiseInput {
+                reason: e.to_string(),
+            },
         }
     }
 }

@@ -299,7 +299,110 @@ The share of doughs that doubled later than the likely range said, with scans 8 
 So the model's first guess and scan error don't need to change for a bowl, but trust the second range
 while the first scan is of a ball. Doughs that doubled earlier than the range said were 19 to 23 % in every
 row, also with true volumes. That comes from the simulation: it always stops just before the dough has risen by 60 %, which
-the forecast can't know. A better first volume needs another measurement, such as the dough's weight (issue #52).
+the forecast can't know. The dough's weight could give a better first volume, but isn't used for it
+([below](#the-doughs-weight)).
+
+### The dough's weight
+
+Both `proofreader-volume` and `proofreader-rise` compare the volume with the dough's weight, if the
+recording has one, and warn if they can't both be right. `--weight 1090` gives the weight in grams for
+recordings without one. `proofreader-rise` uses the last known weight for later scans too.
+A stored weight outside 50 to 20000 g is ignored, with a note. Scans of type *Empty bowl* and *Other* aren't
+checked: *Other* is also for test objects, half scans and dough on the counter, and the app keeps the weight between scans.
+
+Dough just mixed, before its first rise, is about 1.06 kg/L ([why](RISE_RESEARCH.md#density-of-fresh-dough)). The warning
+(`rust/core/src/weight.rs`) comes when the volume is over 27 % larger, or 21 % smaller, than that gives: twice
+the errors of the density (8 %), the scan (8 %) and the bowl (4 %) together.
+
+- **Too small** is checked in every one of the rest, because dough only grows. In a bowl it counts all the hidden air
+  as dough, since a tight ball often reads too small.
+- **Too large** is checked only in *Start* scans with `--bowl`. Without the bowl's shape, the space under the dough
+  is in the volume.
+- **Before a second rise** the dough still holds gas, and is only about 0.86 kg/L. A correct *Start* scan of it is
+  then often called too large (see the table), so don't trust that warning there.
+
+How often it warns, in simulations of the six made-up bowls with noisy scans of about a litre of dough
+(`BOWL_TRIALS=40 cargo test --release -p proofreader-core weight_warns -- --nocapture`):
+
+| | Ball | Tight ball | At the wall |
+| --- | --- | --- | --- |
+| Nothing wrong (false warnings) | 4 % | 1 % | 4 % |
+| Risen by 10 % more than the density allows for | 14 % | 3 % | 11 % |
+| Risen by 20 % more | 34 % | 10 % | 28 % |
+| Second rise: correct scan, dough of 0.86 kg/L | 41 % | 14 % | 36 % |
+| Counter 2 cm too high | 64 % | 6 % | 96 % |
+| Counter 2 cm too low | 34 % | 4 %, and 61 % refused | 56 % |
+| Counter 2 cm too high, no bowl file | 15 % | 2 % | 28 % |
+| Counter 2 cm too high, later scan of dough risen by 50 % | 1 % | 0 % | 21 % |
+
+Before a first rise a warning means something, but no warning doesn't mean the scan is right. Without a bowl file there were no false
+warnings, and most mistakes are missed.
+
+**Not used as the starting volume.** Tried in the same simulations, in place of the first scan and combined
+with it (the average of the two, as their errors are equal). Typical error (root mean square) of the rise measured
+when the dough has truly doubled, in percentage points; even with a perfect bowl correction, scans 8 % off give 23:
+
+| | Scan only (now) | Combined | Weight only | Combined, risen 10 % before | Combined, risen 20 % before |
+| --- | --- | --- | --- | --- | --- |
+| At the wall from the start | 23 | 19 | 22 | 23 | 30 |
+| Ball that stays round | 25 | 20 | 23 | 25 | 32 |
+| Ball that spreads to the wall | 27 | 20 | 22 | 25 | 31 |
+| Tight ball that stays round | 23 | 22 | 33 | 20 | 22 |
+| Tight ball that spreads to the wall | 44 | 26 | 22 | 34 | 43 |
+| Any of these, no bowl file | 23–39 | 29–53 | 51–78 | | |
+| Bare counter | 23 | 25–27 | 40–45 | | 41–44 |
+
+Per bowl, scan only → combined, for fresh dough:
+
+| Bowl | At the wall | Ball, round | Ball, spreads | Tight, round | Tight, spreads |
+| --- | --- | --- | --- | --- | --- |
+| Steel-like | 23 → 19 | 23 → 20 | 26 → 20 | 23 → 22 | 41 → 25 |
+| Steep | 23 → 19 | 27 → 21 | 28 → 21 | 23 → 22 | 44 → 27 |
+| Round corner | 24 → 19 | 28 → 23 | 28 → 21 | 23 → 22 | 44 → 27 |
+| Round wall | 23 → 19 | 24 → 20 | 27 → 20 | 23 → 22 | 43 → 26 |
+| Sphere | 24 → 19 | 25 → 20 | 26 → 20 | 23 → 22 | 45 → 27 |
+| Cone | 23 → 19 | 23 → 19 | 23 → 19 | 23 → 22 | 44 → 27 |
+| Steel-like, no bowl file | 23 → 30 | 23 → 29 | 27 → 37 | 23 → 29 | 29 → 39 |
+| Steep, no file | 29 → 43 | 24 → 33 | 29 → 40 | 23 → 29 | 31 → 40 |
+| Round corner, no file | 32 → 46 | 29 → 42 | 31 → 43 | 23 → 29 | 33 → 43 |
+| Round wall, no file | 25 → 43 | 23 → 31 | 34 → 49 | 23 → 29 | 36 → 49 |
+| Sphere, no file | 27 → 53 | 29 → 43 | 45 → 65 | 23 → 29 | 49 → 67 |
+| Cone, no file | 36 → 56 | 40 → 63 | 43 → 66 | 23 → 29 | 54 → 72 |
+
+The predicted time gains less. After scans at 0, 0.5 and 1 h of varied doughs, its middle was off by 36 to 43 min
+(median), and by 33 to 39 min with the weight combined. For a tight ball that spreads, 18 % of the doughs doubled
+later than the likely range said, and 10 % with the weight. All with the bowl's shape and fresh dough
+(`cargo test --release -p proofreader-core starting_volume -- --ignored --nocapture`, about a minute).
+
+Without a bowl file the median error of the predicted time also falls with the weight combined, but more doughs double
+later than the likely range says:
+
+| No bowl file, fresh dough | Median error: scan only → combined | Doubled later than the range |
+| --- | --- | --- |
+| At the wall from the start | 36 → 32 min | 7 → 21 % |
+| Ball that stays round | 40 → 30 min | 8 → 14 % |
+| Ball that spreads to the wall | 40 → 36 min | 12 → 22 % |
+| Tight ball that stays round | 38 → 30 min | 6 → 12 % |
+| Tight ball that spreads to the wall | 42 → 36 min | 14 → 21 % |
+| Bare counter | 41–42 → 26–27 min | 9 → 11–14 % |
+
+Why it is left out:
+
+- Without a bowl file, and on the bare counter, it makes the rise worse everywhere. Every scan counts
+  space under the dough, which cancels out in the rise; a true starting volume removes it from one side only.
+  The smaller time error there is no reason to use it. Part of it is only that a second measurement averages out noise:
+  with true volumes it also falls, from 38 to 32 min. The rest probably comes from a rise that is measured too large, which moves
+  every forecast earlier. The dough is then called ready too soon more often: on the counter, 20 to 22 % double later than the range if they
+  had risen by 20 % before the first scan.
+- With the bowl's shape it helps while the weight and the scans agree to about 10 %. At 20 % it makes the rise worse for
+  three of the five shapes. Dough that rose by 20 % before the first scan does that, and so do scans that all read too
+  large, which would otherwise cancel out.
+- Neither is known yet: no scan has been checked against a known volume, and the density is from the literature. The dough of
+  2026-12-24 (about 1090 g, so about 1.03 L) read 0.95 and 0.79 L in its first two scans, although those include
+  the space under it. One bake proves nothing, but it doesn't show agreement within 10 %.
+
+Try again once a scan has been checked against a known volume and the dough's density has been measured. The gain
+to expect is mostly for tight balls that sink out to the wall.
 
 ### Dough outline
 
