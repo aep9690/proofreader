@@ -28,6 +28,10 @@ class ScanFormTest {
         assertEquals(measured, mark.temperatures)
         assertEquals("1970-01-01T00:00:00Z", mark.readyAt)
         assertEquals("poke test", mark.notes)
+        assertNull(mark.experiment)
+        form.experiment = Experiment.FULL_RISE
+        assertEquals("full_rise", form.readyMark(Instant.EPOCH).experiment)
+        assertEquals("full_rise", form.details(ScanType.RISING).experiment)
         assertEquals(1090.0, checkNotNull(mark.doughWeightG), 0.0)
     }
 

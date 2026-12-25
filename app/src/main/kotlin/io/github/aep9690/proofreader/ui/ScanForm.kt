@@ -25,6 +25,12 @@ import java.time.Instant
 /** What the user picks and types on the capture screen. */
 internal class ScanForm {
     var scanType by mutableStateOf<ScanType?>(null)
+
+    /** The experiment recordings belong to; set through [TodoState]. */
+    var experiment by mutableStateOf<Experiment?>(null)
+
+    /** Set by the capture while it records. */
+    var recording by mutableStateOf(false)
     val notes = TextFieldState()
     val weight = TextFieldState()
     val ambientF = TextFieldState()
@@ -39,6 +45,7 @@ internal class ScanForm {
             notes = notes.text.toString(),
             doughWeightG = if (dough) weightG() else null,
             temperatures = temperatures().let { if (dough) it else it.copy(doughC = null) },
+            experiment = experiment?.id,
         )
     }
 
@@ -49,6 +56,7 @@ internal class ScanForm {
             notes = notes.text.toString(),
             doughWeightG = weightG(),
             temperatures = temperatures(),
+            experiment = experiment?.id,
         )
 
     /** Whether every number typed can be saved. */

@@ -10,7 +10,7 @@ import java.util.Locale
  * Pure functions only, so they run in JVM unit tests.
  */
 object RecordingFormat {
-    const val FORMAT_VERSION = 5
+    const val FORMAT_VERSION = 6
 
     const val META = "meta.json"
     const val FRAMES = "frames.csv"
@@ -97,6 +97,7 @@ object RecordingFormat {
             field("device", jsonString(meta.device))
             field("started_at", jsonString(meta.startedAt))
             field("scan_type", jsonString(meta.details.type.id))
+            field("experiment", meta.details.experiment?.let(::jsonString) ?: "null")
             field("notes", jsonString(meta.details.notes))
             field("dough_weight_g", meta.details.doughWeightG?.toString() ?: "null")
             temperatures(meta.details.temperatures)
@@ -120,6 +121,7 @@ object RecordingFormat {
             field("format_version", FORMAT_VERSION.toString())
             field("app_version", jsonString(mark.appVersion))
             field("ready_at", jsonString(mark.readyAt))
+            field("experiment", mark.experiment?.let(::jsonString) ?: "null")
             field("dough_weight_g", mark.doughWeightG?.toString() ?: "null")
             temperatures(mark.temperatures)
             field("notes", jsonString(mark.notes), last = true)

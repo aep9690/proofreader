@@ -4,7 +4,7 @@ A recording is a folder::
 
     meta.json          format version, device, depth image size; v2: notes and capture settings;
                        v3: barometer name; v4: scan type, dough weight and temperature;
-                       v5: air and bowl temperature
+                       v5: air and bowl temperature; v6: experiment
     frames.csv         one row per frame: timestamps, camera pose, camera intrinsics;
                        v3: air pressure (hPa, NaN without a barometer);
                        v4: the tapped spot on the dough (world metres, NaN if not marked)
@@ -36,7 +36,7 @@ __all__ = [
     "recording_points",
 ]
 
-FORMAT_VERSION = 5
+FORMAT_VERSION = 6
 
 FRAME_COLUMNS_V1 = (
     "index",
@@ -80,6 +80,7 @@ _COLUMNS = {
     3: FRAME_COLUMNS_V3,
     4: FRAME_COLUMNS,
     5: FRAME_COLUMNS,
+    6: FRAME_COLUMNS,
 }
 
 
@@ -117,6 +118,12 @@ class Recording:
     def scan_type(self) -> str | None:
         """``empty_bowl``, ``start_of_rise``, ``rising``, ``end_of_rise`` or ``other`` (v4)."""
         value = self.meta.get("scan_type")
+        return None if value is None else str(value)
+
+    @property
+    def experiment(self) -> str | None:
+        """Id of the experiment on the app's To do tab this belongs to (v6), if any."""
+        value = self.meta.get("experiment")
         return None if value is None else str(value)
 
     def dough_points(self) -> npt.NDArray[np.float64] | None:

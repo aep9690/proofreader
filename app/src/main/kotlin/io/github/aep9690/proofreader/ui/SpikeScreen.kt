@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.opengl.GLSurfaceView
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,6 +37,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,6 +109,11 @@ fun SpikeScreen(
     }
     val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasCamera = it }
     LaunchedEffect(Unit) { if (!hasCamera) askCamera.launch(Manifest.permission.CAMERA) }
+    val form = remember { ScanForm() }
+    val todo = remember { TodoState(form) }
+    LaunchedEffect(Unit) { todo.load(context.applicationContext) }
+    var page by rememberSaveable { mutableStateOf(Page.SCAN) }
+    BackHandler(enabled = page == Page.TODO) { page = Page.SCAN }
 
     Column(
         modifier
@@ -120,17 +127,33 @@ fun SpikeScreen(
             Spacer(Modifier.padding(start = 12.dp))
             BasicText(coreLabel(core), style = TextStyle(color = Secondary, fontSize = 12.sp))
         }
-        Spacer(Modifier.height(12.dp))
-        if (hasCamera) {
-            DepthCapture(Modifier.fillMaxSize())
-        } else {
-            BasicText(
-                "Proofreader needs the camera to measure dough. Tap to allow.",
-                Modifier
-                    .padding(vertical = 24.dp)
-                    .clickable(role = Role.Button) { askCamera.launch(Manifest.permission.CAMERA) },
-                style = TextStyle(color = Accent, fontSize = 16.sp),
-            )
+        Spacer(Modifier.height(8.dp))
+        PageTabs(page, onSelect = { page = it })
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.fillMaxSize()) {
+            if (hasCamera) {
+                Column {
+                    RunningExperiment(todo, onShow = { page = Page.TODO })
+                    DepthCapture(form, Modifier.fillMaxSize())
+                }
+            } else {
+                BasicText(
+                    "Proofreader needs the camera to measure dough. Tap to allow.",
+                    Modifier
+                        .padding(vertical = 24.dp)
+                        .clickable(role = Role.Button) { askCamera.launch(Manifest.permission.CAMERA) },
+                    style = TextStyle(color = Accent, fontSize = 16.sp),
+                )
+            }
+            if (page == Page.TODO) {
+                // On top of the scan page, which keeps running: closing it would end a recording and
+                // make the camera find its bearings again. Touches must not reach it.
+                TodoScreen(
+                    todo,
+                    onStart = { page = Page.SCAN },
+                    Modifier.background(Black).pointerInput(Unit) { detectTapGestures {} },
+                )
+            }
         }
     }
 }
@@ -149,6 +172,7 @@ private fun coreLabel(core: CoreStatus): String =
 private class Capture(
     private val activity: Activity,
     private val uiScope: CoroutineScope,
+    val form: ScanForm,
 ) {
     private val appScope = (activity.application as ProofreaderApp).appScope
     val controller = ArController(activity)
@@ -164,9 +188,11 @@ private class Capture(
     private var storageProblem by mutableStateOf<String?>(null)
     val problem: String? get() = cameraProblem ?: storageProblem
     val cameraWorks: Boolean get() = cameraProblem == null
-    val form = ScanForm()
-    var recording by mutableStateOf(false)
-        private set
+    var recording: Boolean
+        get() = form.recording
+        private set(value) {
+            form.recording = value
+        }
     private var savingReady by mutableStateOf(false)
     val canMarkReady: Boolean get() = !recording && !savingReady
     var showDepth by mutableStateOf(true)
@@ -366,10 +392,13 @@ private class Capture(
 }
 
 @Composable
-private fun DepthCapture(modifier: Modifier = Modifier) {
+private fun DepthCapture(
+    form: ScanForm,
+    modifier: Modifier = Modifier,
+) {
     val activity = LocalActivity.current ?: return
     val uiScope = rememberCoroutineScope()
-    val capture = remember { Capture(activity, uiScope) }
+    val capture = remember { Capture(activity, uiScope, form) }
     val status by capture.renderer.status.collectAsStateWithLifecycle()
 
     LifecycleEffects(
