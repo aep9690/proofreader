@@ -12,7 +12,11 @@ import java.util.Locale
 object RecordingFormat {
     const val FORMAT_VERSION = 6
 
+    /** Written at Stop. */
     const val META = "meta.json"
+
+    /** The same as known at the start; it stands in when the app never got to write [META]. */
+    const val META_START = "meta-start.json"
     const val FRAMES = "frames.csv"
     const val DEPTH = "depth.u16"
     const val CONFIDENCE = "confidence.u8"
@@ -88,7 +92,7 @@ object RecordingFormat {
         append(',').append(k.width).append(',').append(k.height)
     }
 
-    /** meta.json. [RecordingMeta.frameCount] and [RecordingMeta.droppedFrames] are null while recording. */
+    /** meta.json, and meta-start.json, where frameCount and droppedFrames are null. */
     fun metaJson(meta: RecordingMeta): String =
         buildString {
             append("{\n")

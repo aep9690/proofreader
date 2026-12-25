@@ -84,16 +84,7 @@ class Recordings(
                         }
                     }
             }
-        var failure: IOException? = null
-        for (uri in pending.orEmpty()) {
-            // One file that can't be published doesn't hold up the others.
-            try {
-                MediaStoreFile(resolver, uri).publish()
-            } catch (e: IOException) {
-                failure = failure ?: e
-            }
-        }
-        failure?.let { throw it }
+        publishAll(pending.orEmpty().map { MediaStoreFile(resolver, it) })
     }
 
     fun delete(recording: RecordingSummary) {

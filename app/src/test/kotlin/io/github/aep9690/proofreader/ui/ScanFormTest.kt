@@ -66,8 +66,17 @@ class ScanFormTest {
         val putBack = form.takeMomentary()
         assertEquals("", form.doughF.text.toString())
         form.notes.setTextAndPlaceCursorAtEnd("newer")
-        putBack()
+        assertTrue(putBack())
         assertEquals("newer", form.notes.text.toString())
         assertEquals("77", form.doughF.text.toString())
+    }
+
+    @Test
+    fun nothingIsPutBackIntoARunningRecording() {
+        val putBack = form.takeMomentary()
+        form.turns.start()
+        assertFalse(putBack())
+        assertEquals("", form.notes.text.toString())
+        assertEquals("", form.doughF.text.toString())
     }
 }

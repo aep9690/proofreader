@@ -96,7 +96,7 @@ class TodoStateTest {
     @Test
     fun nothingChangesDuringARecording() {
         val walk = Walk(Experiment.BOWL_SHAPE, storage)
-        walk.form.recording = true
+        walk.form.turns.start()
         walk.todo.start(Experiment.FULL_RISE)
         walk.todo.stop()
         assertEquals(Experiment.BOWL_SHAPE, walk.todo.running)
