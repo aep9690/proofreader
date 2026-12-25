@@ -65,8 +65,8 @@ class DoughVolume:
     def half_volumes_m3(self) -> tuple[float, float]:
         """From only the first and only the second half of the sweep (0 if not enough).
 
-        Each is measured on its own, apart from the photos. Agreement doesn't prove the volume
-        right: both can be wrong in the same way.
+        Each is measured on its own, apart from the photos and the starting point. Agreement
+        doesn't prove the volume right: both can be wrong in the same way.
         """
     @property
     def footprint_m2(self) -> float: ...
