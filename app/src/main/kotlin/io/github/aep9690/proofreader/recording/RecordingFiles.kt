@@ -25,6 +25,26 @@ interface RecordingFile {
     fun delete()
 }
 
+/** Writes a small file in one go; if that fails, nothing is left behind. */
+fun RecordingFiles.writeWhole(
+    file: String,
+    mime: String,
+    text: String,
+) {
+    val out = create(file, mime)
+    try {
+        out.open().use { it.write(text.toByteArray()) }
+        out.publish()
+    } catch (e: IOException) {
+        try {
+            out.delete()
+        } catch (again: IOException) {
+            e.addSuppressed(again)
+        }
+        throw e
+    }
+}
+
 /** Files in `Download/Proofreader/<folder>/`, through MediaStore. */
 class MediaStoreFiles(
     private val resolver: ContentResolver,

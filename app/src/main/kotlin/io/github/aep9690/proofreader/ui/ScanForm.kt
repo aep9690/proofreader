@@ -1,0 +1,145 @@
+package io.github.aep9690.proofreader.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.aep9690.proofreader.BuildConfig
+import io.github.aep9690.proofreader.recording.ReadyMark
+import io.github.aep9690.proofreader.recording.ScanDetails
+import io.github.aep9690.proofreader.recording.ScanInput
+import io.github.aep9690.proofreader.recording.ScanType
+import io.github.aep9690.proofreader.recording.Temperatures
+import kotlinx.coroutines.delay
+import java.time.Instant
+
+/** What the user picks and types on the capture screen. */
+internal class ScanForm {
+    var scanType by mutableStateOf<ScanType?>(null)
+    val notes = TextFieldState()
+    val weight = TextFieldState()
+    val ambientF = TextFieldState()
+    val bowlF = TextFieldState()
+    val doughF = TextFieldState()
+
+    /** The details as typed now; the dough's don't apply to an empty bowl. */
+    fun details(type: ScanType): ScanDetails {
+        val dough = type != ScanType.EMPTY_BOWL
+        return ScanDetails(
+            type = type,
+            notes = notes.text.toString(),
+            doughWeightG = if (dough) weightG() else null,
+            temperatures = temperatures().let { if (dough) it else it.copy(doughC = null) },
+        )
+    }
+
+    fun readyMark(at: Instant) =
+        ReadyMark(
+            appVersion = BuildConfig.VERSION_NAME,
+            readyAt = at.toString(),
+            notes = notes.text.toString(),
+            doughWeightG = weightG(),
+            temperatures = temperatures(),
+        )
+
+    /** Whether every number typed can be saved. */
+    val numbersValid: Boolean
+        get() = isValidWeight(weight) && temperatureFields.all(::isValidTemperature)
+
+    /** An invalid number would be left out of this recording and stay on screen for the next. */
+    val canRecord: Boolean get() = scanType != null && numbersValid
+
+    /**
+     * Notes and temperatures belong to one moment; the scan type and weight usually carry over.
+     * A temperature that couldn't be saved stays, so that it can be corrected.
+     */
+    fun clearMomentary() {
+        notes.clearText()
+        temperatureFields.filter(::isValidTemperature).forEach { it.clearText() }
+    }
+
+    /** Clears notes and temperatures, and returns a function that puts them back. */
+    fun takeMomentary(): () -> Unit {
+        val taken = (temperatureFields + notes).map { it to it.text.toString() }
+        clearMomentary()
+        return {
+            // Anything typed since then stays.
+            taken.forEach { (field, text) -> if (field.text.isEmpty()) field.setTextAndPlaceCursorAtEnd(text) }
+        }
+    }
+
+    private val temperatureFields get() = listOf(ambientF, bowlF, doughF)
+
+    private fun weightG() = ScanInput.weightG(weight.text.toString())
+
+    private fun temperatures() =
+        Temperatures(
+            ambientC = ScanInput.fahrenheitToC(ambientF.text.toString()),
+            bowlC = ScanInput.fahrenheitToC(bowlF.text.toString()),
+            doughC = ScanInput.fahrenheitToC(doughF.text.toString()),
+        )
+}
+
+internal fun isValidWeight(field: TextFieldState) =
+    field.text.isEmpty() || ScanInput.weightG(field.text.toString()) != null
+
+internal fun isValidTemperature(field: TextFieldState) =
+    field.text.isEmpty() || ScanInput.fahrenheitToC(field.text.toString()) != null
+
+/** Dough weight and the three temperatures, all optional. */
+@Composable
+internal fun Measurements(
+    form: ScanForm,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        NumberField(form.weight, "Weight g", isValidWeight(form.weight), Modifier.weight(1f))
+        val temperatures = listOf("Air °F" to form.ambientF, "Bowl °F" to form.bowlF, "Dough °F" to form.doughF)
+        temperatures.forEach { (label, field) ->
+            NumberField(field, label, isValidTemperature(field), Modifier.weight(1f))
+        }
+    }
+}
+
+/** Marks the moment the dough is ready. A stray touch doesn't count: it needs a second tap soon. */
+@Composable
+internal fun ReadyButton(
+    enabled: Boolean,
+    numbersValid: Boolean,
+    onReady: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var asking by remember { mutableStateOf(false) }
+    LaunchedEffect(asking) {
+        if (asking) {
+            delay(CONFIRM_MS)
+            asking = false
+        }
+    }
+    PillButton(
+        text =
+            when {
+                !numbersValid -> "Check numbers"
+                asking -> "Tap again: ready"
+                else -> "Dough is ready"
+            },
+        enabled = enabled && numbersValid,
+        filled = asking,
+        onClick = {
+            if (asking) onReady()
+            asking = !asking
+        },
+        modifier = modifier,
+    )
+}
+
+private const val CONFIRM_MS = 4000L

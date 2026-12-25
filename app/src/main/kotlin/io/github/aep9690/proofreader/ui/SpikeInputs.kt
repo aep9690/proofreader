@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -57,31 +58,33 @@ internal fun ScanTypeRow(
 /** Room for the longest label. */
 private const val WIDE_CHIP = 1.6f
 
-/** A short number field; its border turns orange while [valid] is false. */
+/** A short number field with its [label] always in view; its border turns orange while [valid] is false. */
 @Composable
 internal fun NumberField(
     state: TextFieldState,
-    hint: String,
+    label: String,
     valid: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier
-            .border(1.dp, if (valid) Divider else Accent)
-            .padding(8.dp),
-    ) {
-        if (state.text.isEmpty()) {
-            BasicText(hint, style = TextStyle(color = Secondary, fontSize = 14.sp), maxLines = 1)
-        }
-        BasicTextField(
-            state = state,
-            modifier = Modifier.fillMaxWidth(),
-            textStyle = TextStyle(color = White, fontSize = 14.sp),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            cursorBrush = SolidColor(Accent),
-            lineLimits = TextFieldLineLimits.SingleLine,
-        )
-    }
+    BasicTextField(
+        state = state,
+        modifier = modifier,
+        textStyle = TextStyle(color = White, fontSize = 14.sp),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        cursorBrush = SolidColor(Accent),
+        lineLimits = TextFieldLineLimits.SingleLine,
+        // The label and border are part of the field, so tapping them starts typing too.
+        decorator = { text ->
+            Column(
+                Modifier
+                    .border(1.dp, if (valid) Divider else Accent)
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+            ) {
+                BasicText(label, style = TextStyle(color = Secondary, fontSize = 11.sp), maxLines = 1)
+                Box(Modifier.fillMaxWidth()) { text() }
+            }
+        },
+    )
 }
 
 /** Free-text notes saved in the recording's meta.json (as they are when Stop is tapped). */

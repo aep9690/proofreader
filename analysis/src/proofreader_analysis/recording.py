@@ -3,7 +3,8 @@
 A recording is a folder::
 
     meta.json          format version, device, depth image size; v2: notes and capture settings;
-                       v3: barometer name; v4: scan type, dough weight and temperature
+                       v3: barometer name; v4: scan type, dough weight and temperature;
+                       v5: air and bowl temperature
     frames.csv         one row per frame: timestamps, camera pose, camera intrinsics;
                        v3: air pressure (hPa, NaN without a barometer);
                        v4: the tapped spot on the dough (world metres, NaN if not marked)
@@ -35,7 +36,7 @@ __all__ = [
     "recording_points",
 ]
 
-FORMAT_VERSION = 4
+FORMAT_VERSION = 5
 
 FRAME_COLUMNS_V1 = (
     "index",
@@ -73,7 +74,13 @@ FRAME_COLUMNS_V3 = (*FRAME_COLUMNS_V2, "pressure_hpa")
 
 FRAME_COLUMNS = (*FRAME_COLUMNS_V3, "dough_x", "dough_y", "dough_z")
 
-_COLUMNS = {1: FRAME_COLUMNS_V1, 2: FRAME_COLUMNS_V2, 3: FRAME_COLUMNS_V3, 4: FRAME_COLUMNS}
+_COLUMNS = {
+    1: FRAME_COLUMNS_V1,
+    2: FRAME_COLUMNS_V2,
+    3: FRAME_COLUMNS_V3,
+    4: FRAME_COLUMNS,
+    5: FRAME_COLUMNS,
+}
 
 
 @dataclass(frozen=True)

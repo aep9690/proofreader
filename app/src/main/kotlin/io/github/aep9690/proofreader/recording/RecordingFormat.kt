@@ -10,12 +10,15 @@ import java.util.Locale
  * Pure functions only, so they run in JVM unit tests.
  */
 object RecordingFormat {
-    const val FORMAT_VERSION = 4
+    const val FORMAT_VERSION = 5
 
     const val META = "meta.json"
     const val FRAMES = "frames.csv"
     const val DEPTH = "depth.u16"
     const val CONFIDENCE = "confidence.u8"
+
+    /** The only file in a `ready-…` folder. */
+    const val READY = "ready.json"
 
     /** One camera snapshot about this often while recording. */
     const val SNAPSHOT_INTERVAL_MS = 1000L
@@ -96,7 +99,7 @@ object RecordingFormat {
             field("scan_type", jsonString(meta.details.type.id))
             field("notes", jsonString(meta.details.notes))
             field("dough_weight_g", meta.details.doughWeightG?.toString() ?: "null")
-            field("dough_temp_c", meta.details.doughTempC?.toString() ?: "null")
+            temperatures(meta.details.temperatures)
             field("depth_mode", jsonString(meta.settings.depthMode))
             field("focus_mode", jsonString(meta.settings.focusMode))
             field("camera", meta.settings.camera?.let(::cameraJson) ?: "null")
@@ -109,6 +112,25 @@ object RecordingFormat {
             field("dropped_frames", meta.droppedFrames?.toString() ?: "null", last = true)
             append("}\n")
         }
+
+    /** ready.json: when the user judged the dough ready. */
+    fun readyJson(mark: ReadyMark): String =
+        buildString {
+            append("{\n")
+            field("format_version", FORMAT_VERSION.toString())
+            field("app_version", jsonString(mark.appVersion))
+            field("ready_at", jsonString(mark.readyAt))
+            field("dough_weight_g", mark.doughWeightG?.toString() ?: "null")
+            temperatures(mark.temperatures)
+            field("notes", jsonString(mark.notes), last = true)
+            append("}\n")
+        }
+
+    private fun StringBuilder.temperatures(t: Temperatures) {
+        field("ambient_temp_c", t.ambientC?.toString() ?: "null")
+        field("bowl_temp_c", t.bowlC?.toString() ?: "null")
+        field("dough_temp_c", t.doughC?.toString() ?: "null")
+    }
 
     private fun StringBuilder.field(
         name: String,

@@ -64,20 +64,27 @@ class RecordingFormatTest {
                     "0.1.5",
                     "Pixel \"11\" Pro",
                     "2026-12-17T07:00:00Z",
-                    ScanDetails(ScanType.START, "box, 40 cm", doughWeightG = 1080.0),
+                    ScanDetails(
+                        ScanType.START,
+                        "box, 40 cm",
+                        doughWeightG = 1080.0,
+                        temperatures = Temperatures(ambientC = 21.5, bowlC = 24.0),
+                    ),
                     settings.copy(camera = camera),
                     "Bosch BMP390",
                     160,
                     90,
                 ),
             )
-        assertTrue(json.contains(""""format_version": 4,"""))
+        assertTrue(json.contains(""""format_version": 5,"""))
         assertTrue(json.contains(""""barometer": "Bosch BMP390","""))
         assertTrue(json.contains(""""stereo": false, "camera_id": "0"}"""))
         assertTrue(json.contains(""""device": "Pixel \"11\" Pro","""))
         assertTrue(json.contains(""""notes": "box, 40 cm","""))
         assertTrue(json.contains(""""scan_type": "start_of_rise","""))
         assertTrue(json.contains(""""dough_weight_g": 1080.0,"""))
+        assertTrue(json.contains(""""ambient_temp_c": 21.5,"""))
+        assertTrue(json.contains(""""bowl_temp_c": 24.0,"""))
         assertTrue(json.contains(""""dough_temp_c": null,"""))
         assertTrue(json.contains(""""depth_mode": "raw_depth_only","""))
         assertTrue(json.contains(""""texture_width": 1920,"""))
@@ -85,6 +92,27 @@ class RecordingFormatTest {
         assertTrue(json.contains(""""smooth_depth": false,"""))
         assertTrue(json.contains(""""frame_count": null,"""))
         assertTrue(json.endsWith(""""dropped_frames": null""" + "\n}\n"))
+    }
+
+    @Test
+    fun readyJsonIsWhatThePythonLoaderExpects() {
+        val mark = ReadyMark("0.1.70", "2026-12-24T21:05:00Z", "poke \"test\"", 1090.0, Temperatures(doughC = 27.0))
+        assertEquals(
+            """
+            {
+              "format_version": 5,
+              "app_version": "0.1.70",
+              "ready_at": "2026-12-24T21:05:00Z",
+              "dough_weight_g": 1090.0,
+              "ambient_temp_c": null,
+              "bowl_temp_c": null,
+              "dough_temp_c": 27.0,
+              "notes": "poke \"test\""
+            }
+
+            """.trimIndent(),
+            RecordingFormat.readyJson(mark),
+        )
     }
 
     @Test

@@ -146,4 +146,20 @@ class RecordingWriterTest {
         /** Longer than the writer's flush interval. */
         const val FLUSH_MS = 1100L
     }
+
+    @Test
+    fun smallFileIsWrittenAndPublished() {
+        val files = FakeFiles()
+        files.writeWhole("ready.json", "application/json", "{}")
+        assertEquals("{}", files.content.getValue("ready.json").toString())
+        assertEquals(listOf("ready.json"), files.published)
+    }
+
+    @Test
+    fun smallFileThatFailsIsRemoved() {
+        for (files in listOf(FakeFiles(capacity = 1), FakeFiles(unpublishable = "ready.json"))) {
+            assertThrows(IOException::class.java) { files.writeWhole("ready.json", "application/json", "{}") }
+            assertTrue(files.content.isEmpty())
+        }
+    }
 }
