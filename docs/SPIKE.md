@@ -271,10 +271,10 @@ compared with the forecast from the true volumes. What this says:
 - While a ball stays clear of the wall, the correction hardly matters: the volume is off by about the same
   share in every scan, so the rise is right with or without it. The 93 to 120 % for the ball that stays
   round comes from bowls where the growing ball reaches the wall.
-- **In steep, steel-like bowls, a tight ball that sinks out to the wall gets a rise that is further off with
-  the correction than without.** The first volume comes out too small, which makes the rise too large.
+- **A tight ball that sinks out to the wall gets a rise that is further off once doubled with the
+  correction than without, in four of the six bowls (all but the sphere and the cone).** The first volume comes out too small, which makes the rise too large.
   Without the bowl, the space counted under the dough makes the rise smaller, and the two errors partly
-  cancel; the correction removes only the second. The gain there is only that the scans aren't refused.
+  cancel; the correction removes only the second. The main gain there is that the scans aren't refused.
 
 Balls that spread to the wall, per bowl: the rise measured when doubled (100 %), for a round / normal / flat
 underside. "Without" is as if no scan were refused.

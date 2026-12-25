@@ -130,6 +130,7 @@ def test_rise_of_dough_in_a_bowl(tmp_path: Path, capsys: pytest.CaptureFixture[s
     assert rise_main(recordings) == 0
     out = capsys.readouterr().out
     assert "last: skipped: could not find the counter" in out
+    assert "the rest uses only" not in out
     assert "hidden air" not in out
 
     assert rise_main([*recordings, "--bowl", bowl_file, "--check"]) == 0
@@ -143,6 +144,7 @@ def test_rise_of_dough_in_a_bowl(tmp_path: Path, capsys: pytest.CaptureFixture[s
     assert "counter: skipped: type other, so not taken to be dough in the bowl" in out
     assert "untyped: skipped: it has no scan type" in out
     assert "hidden air under the dough makes no difference" in out
+    assert "the rest uses only" not in out
     rise = re.compile(r"rise at 80 min: (\d+)% \(likely (\d+) to (\d+)%\)")
     truth = 100 * (filled(fills["last"]) / filled(fills["start"]) - 1)
     [(middle, _, _)] = rise.findall(out)
