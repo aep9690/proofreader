@@ -183,12 +183,12 @@ Release builds are what you should use day to day: they are optimised by R8 and 
 R8 shortens class and method names in release builds, so a crash trace shows `v9.a` instead of
 `ArController.configured`. Each release has a `proofreader-<version>-mapping.txt.gz` that turns the
 names back. It only works for that exact version (shown in Obtainium). `retrace` comes with the
-Android command-line tools from the one-time setup, so there is nothing more to install.
+Android command-line tools from the one-time setup.
 
 ```sh
 version=0.1.123                       # the version that crashed
 adb logcat -b crash -d > crash.txt    # or paste the trace into crash.txt
-# or download the file from the release's page on GitHub
+# Without the GitHub CLI (gh), download the mapping from the release's page instead.
 gh release download "v$version" --repo aep9690/proofreader --pattern '*-mapping.txt.gz'
 gunzip "proofreader-$version-mapping.txt.gz"
 retrace "proofreader-$version-mapping.txt" crash.txt
