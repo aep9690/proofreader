@@ -25,8 +25,10 @@ const TEXTURE_WEIGHT: f32 = 0.8;
 const SPREAD_FLOOR: f32 = 1.2;
 /// One pixel's evidence is limited to this log-likelihood ratio.
 const EVIDENCE_LIMIT: f32 = 8.0;
-/// Least difference between the two sides of the outline, in weighted feature units. Dough photos
-/// have 5.2 or more; a smooth gradient, which has no real edge, has 0.9 or less.
+/// Least difference between the two sides of the outline, in weighted feature units. Smooth
+/// gradients have 0.9 or less and soft round highlights up to 1.8. In the dough photos, outlines
+/// mostly on the dough have 6.9 or more; wrong ones on the glass bowl go down to 5.2. An empty bowl
+/// goes down to 3.7, so a higher limit can't be used to catch it.
 const MIN_EDGE_STEP: f32 = 2.0;
 
 /// Lightness, two colour channels (CIE Lab) and local texture, weighted.
