@@ -138,6 +138,19 @@ Everything between the dough's top and the counter counts as dough, including th
 rounded sides and the base of a bowl, unless you give the bowl's shape (below). Volumes have not been checked against a known object yet.
 Don't use it on an empty bowl: there is no dough to find.
 
+Two ideas for the dough's lowest edge were tried and dropped:
+
+- **Dropping only points closer than 3, 5 or 7 mm to the counter, not 1 cm.** In simulated scans on a
+  bare counter (ball, slumped dough, flat dough with a thin edge) the average volume changed by less than
+  1 %, while a counter found 1.5 mm too high or low already moves the flat dough by 9 %. The real scans
+  of 2026-12-24 changed by at most 0.7 %, and repeated scans agreed no better. In the scan of the empty
+  bowl, where the outlines are unreliable, the area taken for dough grew from 163 to 491–756 cm².
+- **An extra pass at 10–20° above the counter.** The volume comes from the height of the dough's top, so
+  seeing the underside doesn't help. In simulations a low circle made a ball 2 % larger, when it was
+  already too large, and slumped dough 1 %. With perfect depth it took off 0.4 % at most. It could become
+  useful if the underside is ever measured on a bare counter: that gap is about 11 % of a tight ball's
+  volume, but 2 % of slumped dough's.
+
 ### Dough in a bowl
 
 ```sh
