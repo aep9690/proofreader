@@ -136,9 +136,10 @@ internal enum class Experiment(
                 ),
                 Step(
                     "ruler",
-                    "Look where the 0 of your ruler is. If it isn't at the very end, mark the missing part on paper, " +
-                        "measure the mark and note its size; otherwise note 0. Always note plain readings and never " +
-                        "add this yourself. Plain depths you noted before are fine.",
+                    "Look where the 0 of your ruler is. If it's at the very end, note 0. If not, put the ruler's end " +
+                        "at the edge of a sheet of paper and mark where the 0 is. Measure from the edge to the mark, " +
+                        "starting at the 0, and note that. Always note plain readings and never add this yourself. " +
+                        "Measured before? Plain depths are fine, but redo the width if you didn't start at the 0.",
                 ),
                 Step("scale", "Put the bowl on the scale and set it to zero."),
                 Step(
@@ -149,7 +150,8 @@ internal enum class Experiment(
                 Step(
                     "more_water",
                     "Repeat this every 250 g up to 1 kg, then every 500 g until it is nearly full. Don't set the " +
-                        "scale to zero in between: each weight is all the water so far.",
+                        "scale to zero in between: each weight is all the water so far. If the scale switches off, " +
+                        "add the last weight you noted to every later one.",
                 ),
                 Step(
                     "rim_width",
@@ -158,13 +160,14 @@ internal enum class Experiment(
                 ),
                 Step(
                     "inside_depth",
-                    "Lay something straight across the rim. Stand the ruler on the middle of the inside bottom, and " +
-                        "note the reading at the lower edge of the straight thing.",
+                    "Lay something straight across the rim, sticking out past it on one side. Stand the ruler on the " +
+                        "middle of the inside bottom, and note the reading at the lower edge of the straight thing. " +
+                        "Leave it there for the next step.",
                 ),
                 Step(
                     "bottom_height",
-                    "With the bowl on the counter, stand the same end of the ruler on the counter and note the " +
-                        "reading at that same edge. Claude subtracts the inside depth to get the height of the " +
+                    "With the bowl on the counter, stand the same end of the ruler on the counter beside it and note " +
+                        "the reading at that same edge. Claude subtracts the inside depth to get the height of the " +
                         "bottom; the missing part cancels out. Take care with both: 1 mm off shifts every volume by " +
                         "25 to 40 mL.",
                 ),
