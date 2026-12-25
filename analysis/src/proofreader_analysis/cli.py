@@ -9,15 +9,20 @@ from __future__ import annotations
 
 import argparse
 import math
-from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from proofreader_analysis.dough import measure_dough
 from proofreader_analysis.ply import write_ply
 from proofreader_analysis.recording import load_recording, recording_points
-from proofreader_analysis.rise import Bake, load_ready
+from proofreader_analysis.rise import Bake, load_ready, started
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from proofreader_analysis.recording import Recording
 
 
 def ply_main(argv: list[str] | None = None) -> int:
@@ -89,7 +94,9 @@ def rise_main(argv: list[str] | None = None) -> int:
         help="recordings (and ready marks) of the same dough; "
         "scan types empty bowl and other are left out",
     )
-    parser.add_argument("--target", type=float, default=100, help="target rise, %% (default 100)")
+    parser.add_argument(
+        "--target", type=_percent, default=100, help="target rise, %% (default 100)"
+    )
     parser.add_argument(
         "--check",
         action="store_true",
@@ -97,20 +104,10 @@ def rise_main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    recs, marks = [], []
-    for folder in args.recordings:
-        try:
-            ready = load_ready(folder)
-            if ready is not None:
-                marks.append((folder.name, ready))
-                continue
-            rec = load_recording(folder)
-            recs.append((datetime.fromisoformat(str(rec.meta["started_at"])), rec))
-        except (OSError, ValueError, KeyError) as e:
-            print(f"{folder.name}: skipped: {e}")
-    recs.sort(key=lambda r: r[0])
+    target = args.target / 100
+    recs, marks = _load_bake(args.recordings)
     bake: Bake | None = None
-    for _, rec in recs:
+    for rec in recs:
         if rec.scan_type in {"empty_bowl", "other"}:
             print(f"{rec.path.name}: skipped: type {rec.scan_type}")
             continue
@@ -120,52 +117,109 @@ def rise_main(argv: list[str] | None = None) -> int:
             print(f"{rec.path.name}: skipped: {e}")
             continue
         bake = bake or Bake.starting_with(rec)
-        hours = bake.add(rec, volume)
+        try:
+            hours = bake.add(rec, volume)
+            bake.estimate(target, hours)  # names the recording with an impossible value
+        except ValueError as e:
+            print(f"{rec.path.name}: {e}")
+            return 1
         print(f"{rec.path.name}: {hours * 60:4.0f} min  {volume * 1000:.2f} L")
     if bake is None:
         print("no recording could be measured")
         return 1
 
-    ready_at = []
+    judged = []
     for name, mark in marks:
-        when = bake.add_ready(mark)
-        if when is None:
-            print(f"{name}: skipped: not from this bake")
-        else:
-            ready_at.append(when)
+        try:
+            when = bake.add_ready(mark)
+            if when is None:
+                print(f"{name}: skipped: not from this bake")
+                continue
+            bake.estimate(target, when)
+        except ValueError as e:
+            print(f"{name}: {e}")
+            return 1
+        judged.append(when)
     now = bake.volumes[-1][0]
-    est = bake.estimate(args.target / 100, now)
-    low, middle, high = (100 * r for r in est.rise)
-    print(f"\nrise at {now * 60:.0f} min: {middle:.0f}% (likely {low:.0f} to {high:.0f}%)")
-    print(f"target {args.target:.0f}%: {_when(est.target_time_h)}")
+    est = bake.estimate(target, now)
+    print(f"\nrise at {now * 60:.0f} min: {_rise(est.rise)}")
+    print(f"target {args.target:g}%: {_when(est.target_time_h)}")
     print(f"chance of ever reaching it: {est.target_chance:.0%}")
-    for hours in ready_at:
-        rise = bake.estimate(args.target / 100, hours).rise
-        low, middle, high = (100 * r for r in rise)
-        print(
-            f"judged ready at {hours * 60:.0f} min: {middle:.0f}% (likely {low:.0f} to {high:.0f}%)"
-        )
+    for hours in judged:
+        print(f"judged ready at {hours * 60:.0f} min: {_rise(bake.estimate(target, hours).rise)}")
     if args.check:
         _check(bake)
     return 0
 
 
+def _load_bake(folders: list[Path]) -> tuple[list[Recording], list[tuple[str, dict[str, Any]]]]:
+    """Load recordings, oldest first, and ready marks with their names; report what can't be."""
+    recs: list[tuple[datetime, Recording]] = []
+    marks: list[tuple[str, dict[str, Any]]] = []
+    for folder in {f.resolve(): f for f in folders}.values():  # each only once
+        try:
+            ready = load_ready(folder)
+            if ready is not None:
+                marks.append((folder.name, ready))
+                continue
+            rec = load_recording(folder)
+            recs.append((started(rec), rec))
+        except (OSError, ValueError) as e:
+            print(f"{folder.name}: skipped: {e}")
+    recs.sort(key=lambda r: r[0])
+    return [rec for _, rec in recs], marks
+
+
+def _percent(text: str) -> float:
+    try:
+        percent = float(text)
+    except ValueError:
+        percent = math.nan
+    if not (math.isfinite(percent) and percent > 0):
+        msg = f"must be a number above 0, got {text}"
+        raise argparse.ArgumentTypeError(msg)
+    return percent
+
+
+def _rise(rise: tuple[float, float, float]) -> str:
+    low, middle, high = (100 * r for r in rise)
+    return f"{middle:.0f}% (likely {low:.0f} to {high:.0f}%)"
+
+
 def _when(hours: tuple[float, float, float]) -> str:
-    low, middle, high = (f"{h * 60:.0f}" if math.isfinite(h) else "never" for h in hours)
-    return f"at {middle} min (likely {low} to {high})"
+    """Say when a target is reached; an infinite time means it may never be."""
+    low, middle, high = (h * 60 for h in hours)
+    if math.isinf(low):
+        return "probably never (less than a 1 in 10 chance)"
+    if math.isinf(middle):
+        return f"may never get there; likely not before {low:.0f} min"
+    if math.isinf(high):
+        return f"at {middle:.0f} min (likely not before {low:.0f} min; may never get there)"
+    return f"at {middle:.0f} min (likely {low:.0f} to {high:.0f} min)"
 
 
 def _check(bake: Bake) -> None:
     """Print forecasts of the last scan's volume, made with only the scans before it."""
     end, volume = bake.volumes[-1]
     print(f"\ncheck: the last scan, {volume * 1000:.2f} L, was at {end * 60:.0f} min")
-    for hours, _ in bake.volumes[:-1]:
-        known = bake.until(hours)
-        target = volume / known.estimate(1, hours).start_volume_m3 - 1
-        if target <= 0:
-            print("  the last scan is no larger than the first, so there is nothing to forecast")
-            return
-        forecast = known.estimate(target, hours).target_time_h
-        error = (forecast[1] - end) * 60
-        off = f", off by {error:+.0f}" if math.isfinite(error) else ""
-        print(f"  forecast at {hours * 60:3.0f} min: {_when(forecast)}{off}")
+    forecasts = bake.forecasts()
+    if not forecasts:
+        print("  no earlier scan to forecast it from")
+        return
+    for hours, forecast in forecasts:
+        then = f"  forecast at {hours * 60:3.0f} min:"
+        if forecast is None:
+            print(f"{then} skipped: the dough already seemed at least this large at the start")
+            continue
+        off = ""
+        if math.isfinite(forecast[1]):
+            error = round((forecast[1] - end) * 60)
+            off = (
+                f", {abs(error)} min too {'late' if error > 0 else 'early'}" if error else ", right"
+            )
+        print(f"{then} {_when(forecast)}{off}")
+    if any(forecast for _, forecast in forecasts):
+        print(
+            "  The likely times are for the dough's true size, but the last scan is itself a bit "
+            "off.\n  So expect about 1 in 4 of them to miss it, not 1 in 5."
+        )

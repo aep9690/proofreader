@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
     from proofreader_analysis.recording import Recording
 
-__all__ = ["Bake", "load_ready"]
+__all__ = ["Bake", "load_ready", "started"]
 
 LATEST_READY_H = 12
 """A ready mark this long after the last scan is taken to be from another bake."""
@@ -48,7 +48,7 @@ class Bake:
 
     def add(self, rec: Recording, volume_m3: float) -> float:
         """Add a recording's volume and temperatures; return its time in hours."""
-        hours = self._add_temperatures(_started(rec), rec.meta)
+        hours = self._add_temperatures(started(rec), rec.meta)
         self.volumes.append((hours, volume_m3))
         return hours
 
@@ -69,13 +69,16 @@ class Bake:
         for what, readings in self.temperatures.items():
             celsius = meta.get(f"{what}_temp_c")
             if celsius is not None:
+                if not isinstance(celsius, int | float):
+                    msg = f"{what}_temp_c is not a number: {celsius!r}"
+                    raise ValueError(msg)
                 readings.append((hours, float(celsius)))
         return hours
 
     @classmethod
     def starting_with(cls, rec: Recording) -> Bake:
         """Return an empty bake that starts when ``rec`` was recorded."""
-        return cls(_started(rec))
+        return cls(started(rec))
 
     def until(self, hours: float) -> Bake:
         """Return only what was known at ``hours``."""
@@ -92,6 +95,26 @@ class Bake:
             self.volumes, t["ambient"], t["bowl"], t["dough"], target, hours
         )
 
+    def forecasts(self) -> list[tuple[float, tuple[float, float, float] | None]]:
+        """Forecast when the last scan's volume is reached, from only the scans before it.
 
-def _started(rec: Recording) -> datetime:
-    return datetime.fromisoformat(str(rec.meta["started_at"]))
+        Returns, for the time of each earlier scan, what was forecast then in hours (low, middle,
+        high). None if the dough seemed to start larger than the last scan.
+        """
+        end, volume = self.volumes[-1]
+        result: list[tuple[float, tuple[float, float, float] | None]] = []
+        for hours in sorted({h for h, _ in self.volumes if h < end}):
+            known = self.until(hours)
+            target = volume / known.estimate(1, hours).start_volume_m3 - 1
+            forecast = known.estimate(target, hours).target_time_h if target > 0 else None
+            result.append((hours, forecast))
+        return result
+
+
+def started(rec: Recording) -> datetime:
+    """Return when ``rec`` was recorded. Raises ValueError without a usable time."""
+    when = datetime.fromisoformat(str(rec.meta.get("started_at")))
+    if when.tzinfo is None:
+        msg = "the start time in meta.json has no time zone"
+        raise ValueError(msg)
+    return when
