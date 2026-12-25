@@ -45,6 +45,19 @@ fun RecordingFiles.writeWhole(
     }
 }
 
+/** Publishes every file it can, then throws the first failure if there was one. */
+internal fun publishAll(files: List<RecordingFile>) {
+    var failure: IOException? = null
+    for (file in files) {
+        try {
+            file.publish()
+        } catch (e: IOException) {
+            failure = failure ?: e
+        }
+    }
+    failure?.let { throw it }
+}
+
 /** Files in `Download/Proofreader/<folder>/`, through MediaStore. */
 class MediaStoreFiles(
     private val resolver: ContentResolver,
