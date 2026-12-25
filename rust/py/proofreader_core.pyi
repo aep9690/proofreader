@@ -158,6 +158,28 @@ class Bowl:
         ValueError if the dough can't lie in this bowl.
         """
 
+@final
+class WeightCheck:
+    @property
+    def fresh_m3(self) -> float:
+        """Volume of this much dough when fresh."""
+    @property
+    def too_small(self) -> bool:
+        """Smaller than even fresh dough of this weight."""
+    @property
+    def too_large(self) -> bool:
+        """Larger than fresh dough of this weight."""
+
+def check_weight(
+    grams: float, volume_m3: float, in_bowl: BowlVolume | None = None, *, fresh: bool
+) -> WeightCheck:
+    """Compare a scan with the volume that this much fresh dough has.
+
+    volume_m3 is down to the counter. Too large is only reported for fresh dough with in_bowl,
+    as the space under the dough is in the volume otherwise. Raises ValueError for numbers that
+    aren't finite and positive.
+    """
+
 type _Likely = tuple[float, float, float]
 """10th percentile, median, 90th percentile."""
 

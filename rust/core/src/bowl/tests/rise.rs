@@ -8,6 +8,8 @@ use crate::scan::MAX_GAP_M;
 use crate::warmth::Temperatures;
 use std::f64::consts::E;
 
+mod weight;
+
 /// How the dough lies in the bowl as it grows.
 #[derive(Clone, Copy)]
 enum Growth {

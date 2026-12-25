@@ -45,6 +45,9 @@ pub enum CoreError {
     /// A volume is zero, negative, infinite or NaN where a positive one is needed.
     #[error("volume must be finite and positive, got {0}")]
     InvalidVolume(f64),
+    /// A weight is zero, negative, infinite or NaN.
+    #[error("dough weight must be finite and positive, got {0}")]
+    InvalidWeight(f64),
     /// A rise can't be estimated without a single scan.
     #[error("no scans to estimate the rise from")]
     NoScans,

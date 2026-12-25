@@ -104,9 +104,10 @@ WIDE = "rim_width_mm = 400\nbase_width_mm = 300\ndepth_mm = 100\nbase_height_mm 
 """A much wider bowl, in which the same dough is nowhere at the wall."""
 
 
-def with_details(root: Path, time: str, scan_type: str | None) -> str:
+def with_details(root: Path, time: str, scan_type: str | None, grams: object = None) -> str:
     meta = json.loads((root / "meta.json").read_text(encoding="utf-8"))
     meta |= {"started_at": f"2026-12-24T{time}:00Z", "scan_type": scan_type}
+    meta["dough_weight_g"] = grams
     (root / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
     return str(root)
 
@@ -162,6 +163,60 @@ def test_rise_of_dough_in_a_bowl(tmp_path: Path, capsys: pytest.CaptureFixture[s
     assert lower <= low
     assert high <= higher
     assert higher - lower > high - low
+
+
+def test_warns_if_the_volume_does_not_fit_the_weight(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = write_sweep(tmp_path / "rec", draw=in_bowl)
+    bowl = ["--bowl", str(write_bowl(tmp_path / "bowl.toml"))]
+    right = round(TRUTH * 1.06e6)
+
+    def output(scan_type: str | None, grams: object, *options: str) -> str:
+        rec = with_details(root, "20:00", scan_type, grams)
+        assert volume_main([rec, *bowl, *options]) == 0
+        volume = capsys.readouterr().out
+        assert rise_main([rec, *bowl, *options]) == (0 if scan_type else 1)
+        rise = capsys.readouterr().out
+        if scan_type:
+            assert ("  warning: " in volume) == ("  warning: " in rise)
+        return volume
+
+    plain = output("start_of_rise", None)
+    assert "weight" not in plain
+    fits = output("start_of_rise", right)
+    assert fits.startswith(plain)
+    assert f"  by weight: {right} g of fresh dough is about {TRUTH * 1000:.2f} L\n" in fits
+    assert "warning" not in fits
+    for scan_type in ("start_of_rise", "rising", None):
+        assert f"too small for {2 * right} g" in output(scan_type, 2 * right)
+    assert "too large for" in output("start_of_rise", right // 2)
+    assert "warning" not in output("rising", right // 2)
+    # The option is only for recordings without a weight.
+    assert "too small for 5000 g" in output("start_of_rise", None, "--weight", "5000")
+    assert output("start_of_rise", right, "--weight", "5000") == fits
+    assert "not a number: 'heavy'" in output("start_of_rise", "heavy")
+    assert "can't check the weight" in output("start_of_rise", -5)
+
+
+def test_later_scans_use_the_weight_of_the_first(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for name in ("start", "later"):
+        write_sweep(tmp_path / name, draw=in_bowl)
+    recordings = [
+        with_details(tmp_path / "start", "20:00", "start_of_rise", 5000),
+        with_details(tmp_path / "later", "20:40", "rising"),
+    ]
+    assert rise_main([*recordings, "--bowl", str(write_bowl(tmp_path / "bowl.toml"))]) == 0
+    assert capsys.readouterr().out.count("too small for 5000 g") == 2
+
+
+@pytest.mark.parametrize("grams", ["1.09", "nan", "a lot"])
+def test_rejects_an_impossible_weight(grams: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        volume_main(["rec", "--weight", grams])
+    assert "must be 50 to 20000 grams" in capsys.readouterr().err
 
 
 def test_rise_says_what_is_wrong_with_the_bowl(

@@ -271,6 +271,38 @@ impl Bowl {
     }
 }
 
+/// Result of `check_weight`.
+#[pyclass(frozen, get_all, module = "proofreader_core")]
+struct WeightCheck {
+    fresh_m3: f64,
+    too_small: bool,
+    too_large: bool,
+}
+
+/// Compares a scan with the volume that `grams` of fresh dough have.
+#[pyfunction]
+#[pyo3(signature = (grams, volume_m3, in_bowl=None, *, fresh))]
+fn check_weight(
+    grams: f64,
+    volume_m3: f64,
+    in_bowl: Option<&BowlVolume>,
+    fresh: bool,
+) -> PyResult<WeightCheck> {
+    let in_bowl = in_bowl.map(|b| core_algos::BowlVolume {
+        volume_m3: b.volume_m3,
+        range_m3: b.range_m3.into(),
+        centre: b.centre.into(),
+        touching: b.touching,
+    });
+    let check = core_algos::check_weight(grams, volume_m3, in_bowl.as_ref(), fresh);
+    let check = check.map_err(to_py_err)?;
+    Ok(WeightCheck {
+        fresh_m3: check.fresh_m3,
+        too_small: check.fit == core_algos::WeightFit::TooSmall,
+        too_large: check.fit == core_algos::WeightFit::TooLarge,
+    })
+}
+
 #[pymethods]
 impl DoughScan {
     #[new]
@@ -404,5 +436,7 @@ fn py_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<DoughVolume>()?;
     m.add_class::<Bowl>()?;
     m.add_class::<BowlVolume>()?;
+    m.add_function(wrap_pyfunction!(check_weight, m)?)?;
+    m.add_class::<WeightCheck>()?;
     Ok(())
 }
