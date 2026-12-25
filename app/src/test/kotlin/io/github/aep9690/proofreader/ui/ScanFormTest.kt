@@ -8,6 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.time.Instant
 
 class ScanFormTest {
@@ -69,6 +70,16 @@ class ScanFormTest {
         assertTrue(putBack())
         assertEquals("newer", form.notes.text.toString())
         assertEquals("77", form.doughF.text.toString())
+    }
+
+    @Test
+    fun saysToTypeAgainOnlyWhatWasLost() {
+        val full = IOException("disk full")
+        assertEquals("Could not save: disk full", saveProblem("Could not save", full, lost = false))
+        assertEquals(
+            "Could not save: disk full. Type the notes and temperatures again.",
+            saveProblem("Could not save", full, lost = true),
+        )
     }
 
     @Test

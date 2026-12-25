@@ -105,6 +105,13 @@ internal class ScanForm {
         )
 }
 
+/** Says [what] went wrong and why. [lost]: the notes and temperatures couldn't be put back. */
+internal fun saveProblem(
+    what: String,
+    cause: Throwable,
+    lost: Boolean,
+): String = "$what: ${cause.message}" + if (lost) ". Type the notes and temperatures again." else ""
+
 internal fun isValidWeight(field: TextFieldState) =
     field.text.isEmpty() || ScanInput.weightG(field.text.toString()) != null
 

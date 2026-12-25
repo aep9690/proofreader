@@ -27,15 +27,15 @@ class TodoStateTest {
 
     @Test
     fun eventsBeforeLoadingCount() {
-        storage.saved += mapOf("running" to "phone_check", "bowl_shape" to "1,0,0,0,0,0")
+        storage.saved += mapOf("running" to "phone_check", "bowl_shape" to "scan:1")
         val todo = TodoState(ScanForm())
         todo.report(TestEvent.ReadySaved)
         todo.report(emptyBowl(Experiment.BOWL_SHAPE))
         assertFalse(todo.canChange)
         todo.loaded()
-        assertEquals(1, todo.progress(Experiment.PHONE_CHECK)[4].passes)
+        assertEquals(1, todo.progress(Experiment.PHONE_CHECK)[7].passes)
         assertEquals(2, todo.progress(Experiment.BOWL_SHAPE)[0].passes)
-        assertEquals("2,0,0,0,0,0", storage.saved["bowl_shape"])
+        assertTrue(storage.saved["bowl_shape"].orEmpty().startsWith("scan:2,ruler:0,"))
     }
 
     @Test
@@ -80,6 +80,45 @@ class TodoStateTest {
         assertNull(TodoState(ScanForm()).loaded().running)
     }
 
+    /** Ids of the ticked steps. */
+    private fun TodoState.tickedIds(experiment: Experiment) =
+        progress(experiment).zip(experiment.steps).filter { (p, step) -> p.isTicked(step) }.map { (_, step) -> step.id }
+
+    @Test
+    fun ticksOfTheFirstReleaseStayWithTheirSteps() {
+        storage.saved +=
+            mapOf(
+                "phone_check" to "0h,0,0h,1,1,1h,0h",
+                "known_box" to "0h,0,2",
+                "bowl_shape" to "1,0h,0h,0,0h,0h",
+                "turn_bowl" to "0h,1,0,0,1h",
+                "full_rise" to "0h,2,1,0,2,0,0h",
+            )
+
+        fun check(todo: TodoState) {
+            assertEquals(
+                listOf("ring", "fields", "record", "ready", "leave"),
+                todo.tickedIds(Experiment.PHONE_CHECK),
+            )
+            assertEquals(listOf("measure"), todo.tickedIds(Experiment.KNOWN_BOX))
+            assertEquals(Progress(passes = 2), todo.progress(Experiment.KNOWN_BOX)[2])
+            // The last steps cover more than the ones ticked then, so they are open.
+            assertEquals(listOf("scale", "first_water", "rim_width"), todo.tickedIds(Experiment.BOWL_SHAPE))
+            assertEquals(Progress(passes = 1), todo.progress(Experiment.BOWL_SHAPE)[0])
+            assertEquals(listOf("tape", "side_1", "full"), todo.tickedIds(Experiment.TURN_BOWL))
+            assertEquals(listOf("weigh", "start", "done", "outcome"), todo.tickedIds(Experiment.FULL_RISE))
+        }
+        val todo = TodoState(ScanForm()).loaded()
+        check(todo)
+        // Two toggles change nothing, but save the new way.
+        Experiment.entries.forEach { test ->
+            val open = todo.progress(test).zip(test.steps).indexOfFirst { (p, step) -> !p.isTicked(step) }
+            repeat(2) { todo.toggle(test, open) }
+            assertTrue(':' in storage.saved[test.id].orEmpty())
+        }
+        check(TodoState(ScanForm()).loaded())
+    }
+
     @Test
     fun continuePicksTheTypeOnlyIfNoneIsChosen() {
         val walk = Walk(Experiment.FULL_RISE, storage)
@@ -111,6 +150,7 @@ class TodoStateTest {
         assertEquals(Experiment.BOWL_SHAPE, walk.todo.unmatched)
         walk.todo.clear(Experiment.BOWL_SHAPE)
         assertNull(walk.todo.unmatched)
-        assertEquals("0,0,0,0,0,0", storage.saved["bowl_shape"])
+        assertTrue(walk.todo.progress(Experiment.BOWL_SHAPE).all { it == Progress() })
+        assertFalse(storage.saved["bowl_shape"].orEmpty().contains(Regex(":[1-9]|:0h")))
     }
 }
