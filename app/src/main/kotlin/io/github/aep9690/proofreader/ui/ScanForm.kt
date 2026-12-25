@@ -30,8 +30,9 @@ internal class ScanForm {
     /** The experiment recordings belong to; set through [TodoState]. */
     var experiment by mutableStateOf<Experiment?>(null)
 
-    /** Set by the capture while it records. */
-    var recording by mutableStateOf(false)
+    /** Kept here because it must outlive the activity. */
+    val turns = RecordingTurns()
+    val recording: Boolean get() = turns.recording
     val notes = TextFieldState()
     val weight = TextFieldState()
     val ambientF = TextFieldState()

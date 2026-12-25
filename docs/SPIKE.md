@@ -28,7 +28,8 @@ second tap.
 
 Optional, from a computer: check that a recording survives the app being killed. During a
 recording, run `adb shell am force-stop io.github.aep9690.proofreader`, then open the app again.
-The recording should be in the list, complete up to about a second before. (Leaving the app
+The recording should be in the list, complete up to about a second before, with `meta-start.json`
+but no `meta.json`. (Leaving the app
 normally stops and saves the recording, so this can't be tested on the phone alone.)
 
 ## Recording a test object
@@ -173,7 +174,8 @@ A folder `rec-<date>-<time>` per recording:
 
 | File | Contents |
 | --- | --- |
-| `meta.json` | `format_version`, `app_version`, `device`, `started_at` (UTC), `scan_type` (`empty_bowl`, `start_of_rise`, `rising`, `end_of_rise`, `other`), `experiment` (id of the test on the To do screen, `null` if none), `notes`, `dough_weight_g`, `ambient_temp_c`, `bowl_temp_c` and `dough_temp_c` (`null` if not given), `depth_mode` (`automatic` / `raw_depth_only`), `focus_mode` (`auto` / `fixed`), `camera` (`image_width`, `image_height`, `texture_width`, `texture_height`, `fps_min`, `fps_max`, `depth_sensor`, `stereo`, `camera_id`), `smooth_depth`, `snapshot_interval_ms`, `barometer` (sensor name, `null` if none), `depth_width`, `depth_height`, `frame_count`, `dropped_frames` (the last two are `null` if the app stopped before finishing; the frames saved up to about a second before that still load) |
+| `meta.json` | `format_version`, `app_version`, `device`, `started_at` (UTC), `scan_type` (`empty_bowl`, `start_of_rise`, `rising`, `end_of_rise`, `other`), `experiment` (id of the test on the To do screen, `null` if none), `notes`, `dough_weight_g`, `ambient_temp_c`, `bowl_temp_c` and `dough_temp_c` (`null` if not given), `depth_mode` (`automatic` / `raw_depth_only`), `focus_mode` (`auto` / `fixed`), `camera` (`image_width`, `image_height`, `texture_width`, `texture_height`, `fps_min`, `fps_max`, `depth_sensor`, `stereo`, `camera_id`), `smooth_depth`, `snapshot_interval_ms`, `barometer` (sensor name, `null` if none), `depth_width`, `depth_height`, `frame_count`, `dropped_frames`. Written at Stop |
+| `meta-start.json` | The same, as known when the recording started: `frame_count` and `dropped_frames` are `null`, and later edits to the notes and measurements are missing. The loader uses it when `meta.json` is missing or cut short, because the app was killed or storage ran out; the frames saved up to about a second before that still load. Older app builds don't write it: they wrote `meta.json` at the start and again at Stop |
 | `frames.csv` | One row per saved frame: `index`, `frame_timestamp_ns`, `depth_timestamp_ns`, `smooth_timestamp_ns` (0 = none; always 0 since smoothed depth was dropped), camera-to-world pose `tx, ty, tz` (metres) and `qx, qy, qz, qw`, CPU-image intrinsics `fx, fy, cx, cy` with the `image_width, image_height` they refer to, GPU-texture intrinsics `tex_fx, tex_fy, tex_cx, tex_cy, tex_width, tex_height`, `snapshot` (1 if `snap-<index>.jpg` exists), and `pressure_hpa` (latest barometer reading in hPa; empty if none), `dough_x, dough_y, dough_z` (the tapped spot on the dough in the world frame, metres; empty if not marked or lost) |
 | `depth.u16` | Raw depth images back to back, `depth_height` × `depth_width` each, little-endian uint16 **millimetres**, 0 = no measurement |
 | `confidence.u8` | Matching confidence images, uint8, 0 (none) to 255 (high) |
@@ -183,6 +185,8 @@ A folder `rec-<date>-<time>` per recording:
 A folder `ready-<date>-<time>` holds only `ready.json`, the moment the user judged the dough ready:
 `format_version`, `app_version`, `ready_at` (UTC), `experiment`, `dough_weight_g`, the three temperatures and
 `notes`.
+
+`meta-start.json` did not need a new version: a finished recording's `meta.json` is the same as before.
 
 Versions 1 to 5 (earlier app builds) lack the later fields and files; the Python loader reads all
 six.

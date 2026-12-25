@@ -53,7 +53,7 @@ class RecordingWriter private constructor(
     private val drainJob: Job =
         scope.launch(Dispatchers.IO) {
             try {
-                writeMeta(meta)
+                writeMeta(opened.metaStart, meta)
                 csvOut.write(RecordingFormat.CSV_HEADER.toByteArray())
                 flushAll()
                 var lastFlush = System.nanoTime()
@@ -113,10 +113,14 @@ class RecordingWriter private constructor(
                 // Not through the buffers: they would write a partly written block again.
                 opened.raw.forEach { attempt { it.close() } }
             }
-            // After an error, leave the first meta.json alone: rewriting it empties it first.
+            // A file of its own: rewriting the first one would empty it, and lose it if this fails.
             if (error == null) {
                 attempt {
-                    writeMeta(meta.copy(details = details, frameCount = written.get(), droppedFrames = dropped.get()))
+                    val file = opened.create(RecordingFormat.META, JSON)
+                    writeMeta(
+                        file,
+                        meta.copy(details = details, frameCount = written.get(), droppedFrames = dropped.get()),
+                    )
                 }
             }
             opened.files.forEach { attempt { it.publish() } }
@@ -132,8 +136,11 @@ class RecordingWriter private constructor(
         }
     }
 
-    private fun writeMeta(m: RecordingMeta) {
-        opened.meta.open().use { it.write(RecordingFormat.metaJson(m).toByteArray()) }
+    private fun writeMeta(
+        file: RecordingFile,
+        m: RecordingMeta,
+    ) {
+        file.open().use { it.write(RecordingFormat.metaJson(m).toByteArray()) }
     }
 
     private fun writeSnapshot(
@@ -155,14 +162,14 @@ class RecordingWriter private constructor(
         val depth: OutputStream
         val confidence: OutputStream
         val csv: OutputStream
-        val meta: RecordingFile
+        val metaStart: RecordingFile
 
         init {
             try {
                 depth = stream(RecordingFormat.DEPTH, "application/octet-stream")
                 confidence = stream(RecordingFormat.CONFIDENCE, "application/octet-stream")
                 csv = stream(RecordingFormat.FRAMES, "text/csv")
-                meta = create(RecordingFormat.META, "application/json")
+                metaStart = create(RecordingFormat.META_START, JSON)
             } catch (e: IOException) {
                 raw.forEach { out -> cleanUp(e) { out.close() } }
                 files.forEach { file -> cleanUp(e) { file.delete() } }
@@ -200,6 +207,7 @@ class RecordingWriter private constructor(
         private const val QUEUE_FRAMES = 64
         private const val STREAM_BUFFER_BYTES = 1 shl 20
         private const val JPEG_QUALITY = 85
+        private const val JSON = "application/json"
         private const val DEPTH_BYTES = 2
         private const val FLUSH_INTERVAL_NS = 1_000_000_000L
 

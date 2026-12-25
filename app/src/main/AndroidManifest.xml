@@ -24,9 +24,11 @@
         <!-- Lets Perfetto and the Android Studio / simpleperf profilers attach to release builds. -->
         <profileable android:shell="true" />
 
+        <!-- configChanges: these would otherwise restart the activity, which ends a recording and makes
+             ARCore find its bearings again. Compose redraws with the new values by itself. -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale|fontWeightAdjustment|locale|layoutDirection|assetsPaths"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>

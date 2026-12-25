@@ -66,28 +66,28 @@ import io.github.aep9690.proofreader.ProofreaderApp
 import io.github.aep9690.proofreader.ar.ArController
 import io.github.aep9690.proofreader.ar.ArStatus
 import io.github.aep9690.proofreader.ar.DepthRenderer
+import io.github.aep9690.proofreader.recording.FolderNames
 import io.github.aep9690.proofreader.recording.MediaStoreFiles
 import io.github.aep9690.proofreader.recording.RecordingFormat
 import io.github.aep9690.proofreader.recording.RecordingMeta
 import io.github.aep9690.proofreader.recording.RecordingSummary
 import io.github.aep9690.proofreader.recording.RecordingWriter
 import io.github.aep9690.proofreader.recording.Recordings
+import io.github.aep9690.proofreader.recording.Recovery
 import io.github.aep9690.proofreader.recording.ScanDetails
 import io.github.aep9690.proofreader.recording.writeWhole
 import io.github.aep9690.proofreader.sensors.Barometer
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.Instant
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 internal val Black = Color(0xFF000000)
@@ -167,7 +167,7 @@ private class Capture(
     private val report: (TestEvent) -> Unit,
 ) {
     private val appScope = (activity.application as ProofreaderApp).appScope
-    val controller = ArController(activity)
+    val controller = ArController(activity, appScope)
     private val barometer = Barometer(activity)
     val renderer = DepthRenderer({ activity.display.rotation }, { barometer.latestHpa })
     val glView = newGlView(activity, renderer)
@@ -180,15 +180,14 @@ private class Capture(
     private var storageProblem by mutableStateOf<String?>(null)
     val problem: String? get() = cameraProblem ?: storageProblem
     val cameraWorks: Boolean get() = cameraProblem == null
-    var recording: Boolean
-        get() = form.recording
-        private set(value) {
-            form.recording = value
-        }
+    val recording: Boolean get() = form.recording
     private var savingReady by mutableStateOf(false)
     val canMarkReady: Boolean get() = !recording && !savingReady
     var showDepth by mutableStateOf(true)
         private set
+
+    /** Waits for an earlier session to close, if there is one. */
+    private var resumeJob: Job? = null
 
     /** Waits for depth after the app was left while depth worked. */
     private var backJob: Job? = null
@@ -200,8 +199,14 @@ private class Capture(
     /** Starts or resumes the camera. Lifecycle ON_RESUME. */
     fun resume() {
         barometer.start()
+        // Undispatched: with nothing to wait for, the camera starts right here.
+        resumeJob = uiScope.launch(start = CoroutineStart.UNDISPATCHED) { connect(controller.resume()) }
+        refresh()
+    }
+
+    private fun connect(outcome: ArController.Outcome) {
         cameraProblem =
-            when (val outcome = controller.resume()) {
+            when (outcome) {
                 is ArController.Outcome.Ready -> {
                     renderer.session = outcome.session
                     if (hadDepth) {
@@ -221,11 +226,11 @@ private class Capture(
                     outcome.message
                 }
             }
-        refresh()
     }
 
     /** Lifecycle ON_PAUSE: stops recording and the camera. */
     fun pause() {
+        resumeJob?.cancel()
         backJob?.cancel()
         hadDepth = renderer.status.value.hasDepth
         stop()
@@ -237,10 +242,7 @@ private class Capture(
     fun refresh() {
         uiScope.launch {
             storage("Could not recover an unfinished recording") {
-                recoverOnce.withLock {
-                    if (!recovered) recordings.recoverUnfinished()
-                    recovered = true
-                }
+                recovery.once(recordings::recoverUnfinished)
             }
             storage("Could not list the recordings") { recordings.list() }?.let { saved = it }
         }
@@ -271,7 +273,7 @@ private class Capture(
         val json = RecordingFormat.readyJson(form.readyMark(Instant.now()))
         // Cleared now, not after saving: what is typed meanwhile belongs to the next scan.
         val putBack = form.takeMomentary()
-        val files = MediaStoreFiles(activity.contentResolver, newName("ready", ++generation))
+        val files = MediaStoreFiles(activity.contentResolver, names.next("ready", LocalDateTime.now()))
         // App scope: it is saved even if this screen is gone by then.
         appScope.launch {
             val failure =
@@ -299,9 +301,8 @@ private class Capture(
     fun start(status: ArStatus) {
         val type = form.scanType
         if (recording || type == null) return
-        recording = true
+        val mine = form.turns.start()
         storageProblem = null
-        val mine = ++generation
         val meta =
             RecordingMeta(
                 appVersion = BuildConfig.VERSION_NAME,
@@ -313,22 +314,24 @@ private class Capture(
                 depthWidth = status.depthWidth,
                 depthHeight = status.depthHeight,
             )
-        val files = MediaStoreFiles(activity.contentResolver, newName("rec", mine))
+        val files = MediaStoreFiles(activity.contentResolver, names.next("rec", LocalDateTime.now()))
         appScope.launch {
             val writer =
                 try {
                     // Creating MediaStore entries is disk I/O: keep it off the main thread.
                     withContext(Dispatchers.IO) {
-                        // Recovery must not see this recording's files, which are pending too.
-                        recoverOnce.withLock { recovered = true }
+                        recovery.end()
                         RecordingWriter.start(files, meta, appScope)
                     }
                 } catch (e: IOException) {
-                    startFailed(mine, e)
+                    withContext(Dispatchers.Main) {
+                        form.turns.failed(mine)
+                        storageProblem = "Could not start recording: ${e.message}"
+                    }
                     return@launch
                 }
             withContext(Dispatchers.Main) {
-                if (recording && mine == generation) {
+                if (form.turns.isRunning(mine)) {
                     renderer.writer = writer
                 } else {
                     // Stopped while the files were being created: close them straight away.
@@ -339,16 +342,8 @@ private class Capture(
         }
     }
 
-    private suspend fun startFailed(
-        mine: Int,
-        e: Exception,
-    ) = withContext(Dispatchers.Main) {
-        if (mine == generation) recording = false
-        storageProblem = "Could not start recording: ${e.message}"
-    }
-
     fun stop() {
-        recording = false
+        form.turns.stop()
         val writer = renderer.writer ?: return
         val last = renderer.status.value
         renderer.writer = null
@@ -395,29 +390,9 @@ private class Capture(
     }
 
     companion object {
-        /** Guards [recovered]: unfinished recordings are recovered once per process. */
-        val recoverOnce = Mutex()
-        var recovered = false
-        private var lastName = ""
-
-        /**
-         * Counts starts, so files created late are matched to the recording they belong to. Shared,
-         * because the form is: the activity may be recreated in between.
-         */
-        var generation = 0
-
-        /** A folder name from the time, never the same as the one before: two folders would mix. */
-        fun newName(
-            prefix: String,
-            number: Int,
-        ): String {
-            val time = "$prefix-" + LocalDateTime.now().format(NAME_FORMAT)
-            val name = if (lastName.startsWith(time)) "$time-$number" else time
-            lastName = name
-            return name
-        }
-
-        val NAME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT)
+        // Shared, because the activity may be recreated.
+        val recovery = Recovery()
+        val names = FolderNames()
     }
 }
 
