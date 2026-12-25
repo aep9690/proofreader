@@ -29,7 +29,7 @@ impl Intrinsics {
     ///
     /// Pixels stay square: the image is scaled uniformly until it covers `to`, and the
     /// excess is cropped equally from both sides (a centre crop). With equal aspect
-    /// ratios this is plain scaling. Pixel centres are at whole numbers, so the image's edge is
+    /// ratios there is no crop. Pixel centres are at whole numbers, so the image's edge is
     /// at -0.5; ARCore's own values at different image sizes follow this. Checked against
     /// recordings in which the table plane comes out thinnest under this model (see docs/SPIKE.md).
     ///

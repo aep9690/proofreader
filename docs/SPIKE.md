@@ -56,13 +56,14 @@ dropping to *Not tracking*, and *dropped* frames (the phone could not save fast 
 There are no settings to choose: the app always records raw depth with autofocus, a 1280×720
 camera image and a 1280×720 GPU texture (if the phone lacks that, ARCore's default; `meta.json`
 says which ran). This comes from 11 recordings of the same unkneaded dough ball (2026-12-24, glass
-bowl, one recording per setup, so small differences are not significant):
+bowl, one or two recordings per setup, so small differences are not significant):
 
 - Every camera configuration used the same physical camera, without stereo or a depth sensor.
 - 1280×720 for both had the most high-confidence depth: 43 %. This is the share of pixels with a
   confidence of at least 64 in the middle third of the image (in both directions), over the frames
   whose median distance there was 25–30 cm.
-- A 640×480 texture had much less: 9–26 % in its three recordings.
+- A 640×480 texture had 9–26 % in its three recordings, and the other setups 11–42 %. This is weak
+  evidence: two recordings of one setup gave 21 and 42 %.
 - ARCore's smoothed depth gave volumes 5–39 % below raw depth from the same recordings.
 - Fixed focus was not tested; it is sharp only far away, and dough is scanned at 25–40 cm.
 
