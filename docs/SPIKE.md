@@ -127,8 +127,63 @@ close to it; raise or lower each depth image by a few millimetres to match the o
 keep the connected cluster at the dough; then add up the median height in 5 mm squares.
 
 Everything between the dough's top and the counter counts as dough, including the gap under its
-rounded sides and the base of a bowl. Volumes have not been checked against a known object yet.
+rounded sides and the base of a bowl, unless you give the bowl's shape (below). Volumes have not been checked against a known object yet.
 Don't use it on an empty bowl: there is no dough to find.
+
+### Dough in a bowl
+
+```sh
+uv run proofreader-volume --bowl steel.toml ~/Proofreader/rec-*
+```
+
+This also prints the volume without the space under the dough. It works for round bowls standing on
+the counter. The file holds the bowl's inside, measured once. The numbers here are made up:
+
+```toml
+rim_width_mm = 260      # inside the rim, straight across
+base_height_mm = 4      # inside bottom above the counter
+depth_mm = 110          # inside, from the rim's height down to the bottom; optional with water
+water_g_mm = [          # all the water so far, and its depth in the middle
+  [250, 20],
+  [500, 36],
+  [750, 49],
+  [1000, 60],
+  [1500, 79],
+  [2000, 92],
+]
+```
+
+At least three steps are needed; use as many as fit. If the ruler's 0 is not at its very end, add the
+missing part to every depth. Without `water_g_mm`, `depth_mm` and `base_width_mm` (the flat part of
+the inside bottom, 0 if there is none) are needed, and the wall's curve is a guess.
+
+How it works (`rust/core/src/bowl.rs`): the area of the bowl's cross-section is fitted as a quadratic
+function of height, which covers cones, spheres and most shapes between. The bowl is taken to be
+centred on the dough. Where the dough's edge is at the wall, its underside is the bowl. Where it
+isn't, the underside is hidden: the estimate is a quarter circle from the dough's widest point down to
+the bowl, and the range printed runs from a curve twice as wide to no air at all.
+
+What to expect, from simulations of five made-up bowls (200 runs each), as error of the volume. No
+real bowl has been measured yet.
+
+| | Typical error | Largest average error of a bowl |
+| --- | --- | --- |
+| Dough at the wall: water steps read to about 1 mm, perfect scan | 1.4–2.3 % | 2 % |
+| The same, bowl's centre 5 mm off, no reading errors | 0.1 % | 4 % |
+| The same, with reading errors and a noisy scan | 2.4–4.2 % | 4 % |
+| Ball not at the wall, with reading errors and a noisy scan | 5–6 % | 3 % |
+
+The noisy scan has 4 mm per point, 1.5 mm in the counter's height and 2 mm in the dough's outline.
+Real scans repeat to only about 8 %, so expect worse. On top of that:
+
+- The hidden side of a ball: −8 to +7 %, depending on how round it is underneath.
+- Dough leaning on one side of the bowl: up to 6 % too much, because the bowl's centre isn't known. A
+  scan can't show it: the rim gave too few points in the glass bowl, and steel is untested.
+- 1 mm in `base_height_mm` changes the volume by about 25–40 mL, in every scan of that bowl.
+- With ruler sizes only: 5 % for a cone, but up to 26 % too little for a bowl with very round walls.
+
+Without the bowl, the same simulated scans were 14–55 % too large. They also fail once the dough's
+whole edge is more than 5 cm above the counter; with `--bowl` they don't.
 
 ### When is it ready?
 

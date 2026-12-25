@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 mod align;
+mod bowl;
 mod error;
 mod geometry;
 mod grid;
@@ -19,6 +20,7 @@ mod scan;
 mod volume;
 mod warmth;
 
+pub use bowl::{Bowl, BowlVolume, WaterStep};
 pub use error::CoreError;
 pub use geometry::{
     Camera, Intrinsics, Pose, center_distance_mm, depth_to_world_points, is_tracking_jump,

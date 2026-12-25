@@ -10,7 +10,7 @@ import proofreader_core
 import simplejpeg
 
 if TYPE_CHECKING:
-    from proofreader_core import DoughVolume
+    from proofreader_core import Bowl, DoughVolume
 
     from proofreader_analysis.recording import Recording
 
@@ -61,8 +61,11 @@ def _spot(rec: Recording, run: range) -> tuple[float, float, float]:
     return proofreader_core.look_at_point([_pose(rec, i) for i in run])
 
 
-def measure_dough(rec: Recording) -> DoughVolume:
+def measure_dough(rec: Recording, bowl: Bowl | None = None) -> DoughVolume:
     """Measure the dough, using the longest part of the recording without a tracking jump.
+
+    With a bowl the dough may be higher above the counter, but the volume is still down to the
+    counter; ``bowl.dough_volume`` takes off the space under it.
 
     Raises ``ValueError`` if the counter or the dough can't be found, or for a version 1
     recording (no photos).
@@ -89,4 +92,4 @@ def measure_dough(rec: Recording) -> DoughVolume:
             intrinsics, _, pose = _view(rec, i, "", "image")
             size = (rgb.shape[1], rgb.shape[0])
             scan.add_photo(rgb.reshape(-1), rgb.shape[1], intrinsics, size, pose)
-    return scan.measure()
+    return scan.measure(bowl)
