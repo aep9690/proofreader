@@ -8,6 +8,29 @@ we can measure.
 Plan: a **rigid object of known volume first** (separates camera error from dough effects), then
 real dough.
 
+## The To do screen
+
+The app lists the tests to run under *Settings* (the icon at the top right) > *To do*. Tap a test for
+its goal, requirements and steps to tick off (`app/.../ui/Experiment.kt`). *Start* goes back to the
+scan page and picks the scan type. Until you tap *End test*, recordings and ready marks are saved
+with the test's id, and *see steps* on the scan page opens the test. The sections below have more
+detail.
+
+Where it can tell reliably, the phone ticks a step itself (`ui/Check.kt`): for example after a
+recording that was long enough, never went more than 5 seconds without depth, had the dough marked
+in at least half of its frames (an empty bowl needs no mark), and has the weight or temperatures
+the step asks for. If a recording doesn't count, the step says why. If its scan type or notes fit
+no step at all, the test says that at the current step. A test opens at the step in progress.
+
+Tap a step to tick it whatever the phone found; tap again to go back to the phone's count. Tapping
+a step the phone ticked starts that step over. *Start over* clears the whole test and needs a
+second tap.
+
+Optional, from a computer: check that a recording survives the app being killed. During a
+recording, run `adb shell am force-stop io.github.aep9690.proofreader`, then open the app again.
+The recording should be in the list, complete up to about a second before. (Leaving the app
+normally stops and saves the recording, so this can't be tested on the phone alone.)
+
 ## Recording a test object
 
 1. **Pick an object.** A matte, textured box about the size of a dough bowl: a cereal box or
@@ -33,11 +56,14 @@ dropping to *Not tracking*, and *dropped* frames (the phone could not save fast 
 There are no settings to choose: the app always records raw depth with autofocus, a 1280×720
 camera image and a 1280×720 GPU texture (if the phone lacks that, ARCore's default; `meta.json`
 says which ran). This comes from 11 recordings of the same unkneaded dough ball (2026-12-24, glass
-bowl, one recording per setup, so small differences are not significant):
+bowl, one or two recordings per setup, so small differences are not significant):
 
 - Every camera configuration used the same physical camera, without stereo or a depth sensor.
-- 1280×720 for both had the most high-confidence depth (44 % of the image centre at 25–30 cm).
-- A 640×480 texture nearly removed high-confidence depth (7–8 % at the same distance).
+- 1280×720 for both had the most high-confidence depth: 43 %. This is the share of pixels with a
+  confidence of at least 64 in the middle third of the image (in both directions), over the frames
+  whose median distance there was 25–30 cm.
+- A 640×480 texture had 9–26 % in its three recordings, and the other setups 11–42 %. This is weak
+  evidence: two recordings of one setup gave 21 and 42 %.
 - ARCore's smoothed depth gave volumes 5–39 % below raw depth from the same recordings.
 - Fixed focus was not tested; it is sharp only far away, and dough is scanned at 25–40 cm.
 
@@ -75,8 +101,8 @@ app). With the phone connected over USB or wireless debugging:
 adb pull /sdcard/Download/Proofreader ~/   # creates or updates ~/Proofreader/
 ```
 
-A recording is about 45 kB per depth frame (160×90 on the Pixel 11 Pro) plus a ~50 kB camera
-snapshot each second: roughly 0.4 MB per second of recording.
+A recording is about 45 kB per depth frame (160×90 on the Pixel 11 Pro) plus a ~170 kB
+camera snapshot each second: roughly 0.5 MB per second of recording.
 
 ## Looking at a recording
 
@@ -117,7 +143,8 @@ uv run proofreader-rise --target 100 --check ~/Proofreader/rec-20261224-15*
 ```
 
 Give it the recordings of one rise, and add its `ready-…` folder if there is one. A ready mark
-from before the first scan, or more than 12 hours after the last, is left out. It measures each, fits a growth curve
+from before the first scan, or more than 12 hours after the last, is left out. So are recordings of
+type *Empty bowl* and *Other*, such as the dough on the bare counter. It measures each, fits a growth curve
 (`rust/core/src/rise.rs`), and prints the rise now and when it reaches the target, with a likely
 range (8 in 10). "Never" means that some likely curves level off before the target. `--check` hides
 the last scan and forecasts it from the ones before, to show how far off the forecasts are.
@@ -146,13 +173,13 @@ rec.snapshot_path(0)      # camera image for frame 0, if one was taken then
 pts = frame_points(rec, 0)  # (N, 3) world points from frame 0, via the Rust core
 ```
 
-## Recording format (version 5)
+## Recording format (version 6)
 
 A folder `rec-<date>-<time>` per recording:
 
 | File | Contents |
 | --- | --- |
-| `meta.json` | `format_version`, `app_version`, `device`, `started_at` (UTC), `scan_type` (`empty_bowl`, `start_of_rise`, `rising`, `end_of_rise`, `other`), `notes`, `dough_weight_g`, `ambient_temp_c`, `bowl_temp_c` and `dough_temp_c` (`null` if not given), `depth_mode` (`automatic` / `raw_depth_only`), `focus_mode` (`auto` / `fixed`), `camera` (`image_width`, `image_height`, `texture_width`, `texture_height`, `fps_min`, `fps_max`, `depth_sensor`, `stereo`, `camera_id`), `smooth_depth`, `snapshot_interval_ms`, `barometer` (sensor name, `null` if none), `depth_width`, `depth_height`, `frame_count`, `dropped_frames` (the last two are `null` if the app stopped before finishing; the frames saved up to about a second before that still load) |
+| `meta.json` | `format_version`, `app_version`, `device`, `started_at` (UTC), `scan_type` (`empty_bowl`, `start_of_rise`, `rising`, `end_of_rise`, `other`), `experiment` (id of the test on the To do screen, `null` if none), `notes`, `dough_weight_g`, `ambient_temp_c`, `bowl_temp_c` and `dough_temp_c` (`null` if not given), `depth_mode` (`automatic` / `raw_depth_only`), `focus_mode` (`auto` / `fixed`), `camera` (`image_width`, `image_height`, `texture_width`, `texture_height`, `fps_min`, `fps_max`, `depth_sensor`, `stereo`, `camera_id`), `smooth_depth`, `snapshot_interval_ms`, `barometer` (sensor name, `null` if none), `depth_width`, `depth_height`, `frame_count`, `dropped_frames` (the last two are `null` if the app stopped before finishing; the frames saved up to about a second before that still load) |
 | `frames.csv` | One row per saved frame: `index`, `frame_timestamp_ns`, `depth_timestamp_ns`, `smooth_timestamp_ns` (0 = none; always 0 since smoothed depth was dropped), camera-to-world pose `tx, ty, tz` (metres) and `qx, qy, qz, qw`, CPU-image intrinsics `fx, fy, cx, cy` with the `image_width, image_height` they refer to, GPU-texture intrinsics `tex_fx, tex_fy, tex_cx, tex_cy, tex_width, tex_height`, `snapshot` (1 if `snap-<index>.jpg` exists), and `pressure_hpa` (latest barometer reading in hPa; empty if none), `dough_x, dough_y, dough_z` (the tapped spot on the dough in the world frame, metres; empty if not marked or lost) |
 | `depth.u16` | Raw depth images back to back, `depth_height` × `depth_width` each, little-endian uint16 **millimetres**, 0 = no measurement |
 | `confidence.u8` | Matching confidence images, uint8, 0 (none) to 255 (high) |
@@ -160,11 +187,11 @@ A folder `rec-<date>-<time>` per recording:
 | `snap-NNNNNN.jpg` | Camera (CPU) image taken with frame NNNNNN, about once per second, in the sensor's landscape orientation |
 
 A folder `ready-<date>-<time>` holds only `ready.json`, the moment the user judged the dough ready:
-`format_version`, `app_version`, `ready_at` (UTC), `dough_weight_g`, the three temperatures and
+`format_version`, `app_version`, `ready_at` (UTC), `experiment`, `dough_weight_g`, the three temperatures and
 `notes`.
 
-Versions 1 to 4 (earlier app builds) lack the later fields and files; the Python loader reads all
-five.
+Versions 1 to 5 (earlier app builds) lack the later fields and files; the Python loader reads all
+six.
 
 Conventions (ARCore's): the pose is the physical camera's, in the sensor's native (landscape)
 orientation, with OpenGL axes (+x right, +y up, −z forward). Scale the texture intrinsics
@@ -181,8 +208,11 @@ The app writes this in `app/.../recording/RecordingFormat.kt`; the Python reader
   first recordings: the table comes out level (normal along world +y).
 - The depth image has the shape and field of view of the GPU camera texture: 160×90 for a 16:9
   texture, 160×120 for 4:3. So we scale the **texture** intrinsics to the depth size. Scaling the
-  CPU image's (as before 2026-12-24) is wrong when the image is 16:9 and the texture 4:3: in
-  `rec-20261224-141627` it tilted the level counter by 12° instead of 1°. Version 1 recordings
+  CPU image's (as before 2026-12-24) is wrong when the image is 16:9 and the texture 4:3. To check,
+  we projected each depth image into the one 10 frames later and compared the depths. The median
+  difference fell from 7.0 to 1.1 mm in `rec-20261224-141627` and from 9.2 to 1.9 mm in
+  `rec-20261224-141703` (all pixels with a confidence of at least 1, in the longest part without a
+  tracking jump). Version 1 recordings
   have no texture intrinsics; for their 640×480 image, the centre crop in `Intrinsics::scaled`
   gives the same result.
 - The depth overlay uses the camera texture's coordinates; if the tint looks shifted or rotated

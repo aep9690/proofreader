@@ -178,6 +178,25 @@ signing key can produce an update the phone will accept.
 Debug and release builds have the same application ID, so only one can be installed at a time.
 Release builds are what you should use day to day: they are optimised by R8 and start faster.
 
+### Reading a crash trace from a release
+
+R8 shortens class and method names in release builds, so a crash trace shows `v9.a` instead of
+`ArController.configured`. Each release has a `proofreader-<version>-mapping.txt.gz` that turns the
+names back. It only works for that exact version (shown in Obtainium). `retrace` comes with the
+Android command-line tools from the one-time setup.
+
+```sh
+version=0.1.123                       # the version that crashed
+adb logcat -b crash -d > crash.txt    # or paste the trace into crash.txt
+# Without the GitHub CLI (gh), download the mapping from the release's page instead.
+gh release download "v$version" --repo aep9690/proofreader --pattern '*-mapping.txt.gz'
+gunzip "proofreader-$version-mapping.txt.gz"
+retrace "proofreader-$version-mapping.txt" crash.txt
+```
+
+Releases made before this file was added can't be decoded. For a release build made on your
+computer, use `app/build/outputs/mapping/release/mapping.txt`.
+
 ## Release signing key (once)
 
 Android refuses to install an update signed with a different key. CI therefore needs your own

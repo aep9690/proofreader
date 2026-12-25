@@ -137,6 +137,7 @@ jobs:
           name: proofreader-apk
           # Only what the release job publishes. The signed APK lives on in GitHub Releases
           # (which do not count against Actions storage), so the artifact need not.
+          # mapping.txt decodes that APK's crash traces, so both must come from this one build.
           path: |
             app/build/outputs/apk/release/*.apk
             app/build/outputs/mapping/release/mapping.txt
@@ -189,7 +190,7 @@ jobs:
         with:
           name: proofreader-apk
           path: apk
-      - name: Create GitHub Release with the signed APK
+      - name: Create GitHub Release with the signed APK and its R8 mapping
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -202,9 +203,20 @@ jobs:
             echo "::error::No signed release APK (app-release.apk). Are the signing secrets set?"
             exit 1
           fi
+          # -size +0: an empty mapping is as useless as a missing one.
+          mapping=$(find apk -name mapping.txt -size +0 -print -quit)
+          if [ -z "$mapping" ]; then
+            echo "::error::No R8 mapping (mapping.txt). Without it, crash traces of this release can't be decoded."
+            exit 1
+          fi
           version="0.1.$RUN_NUMBER"
           cp "$apk" "proofreader-$version.apk"
-          gh release create "v$version" "proofreader-$version.apk" \
+          # Obtainium picks assets by extension (.apk, .apks, ..., optionally .zip and .tar.gz),
+          # so it skips .txt.gz.
+          gzip -9 --no-name --stdout "$mapping" > "proofreader-$version-mapping.txt.gz"
+          gh release create "v$version" \
+            "proofreader-$version.apk" \
+            "proofreader-$version-mapping.txt.gz" \
             --target "$COMMIT" \
             --title "Proofreader $version" \
             --notes "Automatic build of main at $COMMIT."
