@@ -19,6 +19,7 @@ This document records the current decisions: the design phase (December 2026), u
 - Font: Space Grotesk (400/500/700). The screenshots in `screens/png` fell back to a system sans because fonts could not be fetched while rendering; `screens/source` and `screens/html` reference the real font.
 - Headings are never smaller than the text below them: titles 28, section headings 20, body 16. (The mockups use 13 for section headings; this wins.)
 - Follows the phone's light/dark setting (see `mono-light`).
+- Always upright: the screen doesn't turn when the phone is held sideways to scan.
 - Screen transitions: forward slides in from the right; back slides out to the right.
 - Pop-up (+) menus fan circles out with an underdamped spring: second-order step response, ζ = 0.6, ωn = 18 rad/s, 35 ms stagger between circles.
 - Phone frame in mockups: 390 × 844 pt, 40/24/24 padding. Primary button 60 px tall; keypad keys 48 px.
