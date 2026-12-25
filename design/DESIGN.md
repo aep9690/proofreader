@@ -59,7 +59,7 @@ See `flow/screen-flow.md` for the full diagram. Numbered screens in `screens/png
   - **Pick a saved bowl.**
 - Without a bowl's shape, and for **free-form dough**, the counter around it is the reference surface. In a bowl that counts the gap under the dough as dough.
 - **Two scans at the start**, because every later rise is relative to the starting volume. One scan is off by about 8 % on average (estimated from only two pairs of scans, 2026-12-24).
-- **Dough weight** is a cross-check on the starting volume: fresh dough holds little gas, so weight divided by its density gives the volume. The density still has to be measured (issue #37).
+- **Dough weight** is a cross-check on the starting volume: fresh dough holds little gas, so weight divided by its density gives the volume. The density still has to be measured (issue #37). In a bowl this only works once the bowl's shape is known (issue #28), because without it a scan also counts the gap under the dough.
 - A scan is complete when enough of the way round has been seen, not after a set time. The bowl must stand still while recording, so it may only be turned while the scan is paused. Joining the halves is still to be tested (issue #34).
 - The user's tap on the dough tells the app which object to measure.
 - The app must say when it cannot measure reliably rather than guess.
@@ -84,7 +84,7 @@ The estimate doesn't use ingredients yet (issue #37). The plan:
 
 1. Save each bake's ingredients as amounts, and express them as a percentage of the flour.
 2. Start from past bakes of the same recipe, if there are any.
-3. Otherwise scale the published rate: faster with more yeast, slower with more salt or much sugar. Widen the range where studies disagree. Sourdough needs its own first guess.
+3. Otherwise scale the published rate: faster with more yeast, slightly slower with more salt, slower with much sugar (above about 6 %; below that, studies disagree). Keep the range wide: yeast alone doesn't explain the differences between studies. Sourdough needs its own first guess.
 4. Fat, milk and eggs: only record them until there is evidence for a number.
 
 ## Decided against

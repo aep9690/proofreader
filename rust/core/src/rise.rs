@@ -18,10 +18,11 @@ const SCAN_ERROR: f64 = 0.08;
 /// less. Rises here are relative to the volume before any growth.
 ///
 /// Checked against published doughs (`docs/RISE_RESEARCH.md`), converted to 25 °C with `Q10`:
-/// final rise 0.8–4.2, rate 0.4–4.4 per hour, delay 0.3–1.5 h. The rate sits below their middle,
-/// as lab doughs hold a lot of yeast. The spreads are wide because the studies disagree.
+/// final rise 0.8–4.2, rate 0.4–4.4 per hour, delay 0.3–1.5 h. The rate is a judgement between
+/// them: it doubles in about 1.5 h, within the usual baking advice. The spreads are wide because
+/// the studies disagree.
 const FINAL_RISE: (f64, f64) = (2.5, 0.5);
-const RATE_PER_H: (f64, f64) = (0.8, 0.8);
+const RATE_PER_H: (f64, f64) = (1.0, 0.8);
 const DELAY_H: (f64, f64) = (0.4, 0.5);
 
 /// Grid over each of the three: points, and how many spreads it reaches either way.

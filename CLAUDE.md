@@ -1,6 +1,6 @@
 # Proofreader
 
-Personal Android app (Kotlin) that measures bread dough rise with the phone's depth camera and predicts when it will reach a target rise. Not for distribution.
+Personal Android app (Kotlin) that measures bread dough rise with the phone's depth camera and predicts when the dough is ready. It learns what "ready" means from the owner's bakes. Not for distribution.
 
 ## Read first
 
