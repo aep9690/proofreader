@@ -34,6 +34,9 @@ REPO = Path(__file__).resolve().parents[3]
 POINTS_FILE = REPO / "analysis" / "outline-points.csv"
 PHOTO_SHAPE = (720, 1280)
 MASK_SHAPE = (90, 160)
+# Rounding flips single pixels here and there; an outline that moved or grew by one pixel differs
+# along much of its length. A share works for small and large doughs alike.
+MAX_EDGE_SHARE = 0.1
 
 
 class Photo(NamedTuple):
@@ -77,6 +80,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"This command failed, see above: {subprocess.list2cmdline(e.cmd)}", file=sys.stderr)
     except (OSError, ValueError) as e:
         print(e, file=sys.stderr)
+    except KeyboardInterrupt:
+        print("Stopped.", file=sys.stderr)
+        return 130
     return 1
 
 
@@ -104,13 +110,14 @@ def _check(folders: list[Path], count: int, points_file: Path, *, desktop_only: 
             _run_here(desktop, work) if phone is None else _run_on_phone(adb, phone, work)
         )
         print(f"{other}: {second_time}")
-    same = _report(used, other, _read_masks(first, len(used)), _read_masks(second, len(used)))
-    if not same:
+    masks = _read_masks(first, len(used)), _read_masks(second, len(used))
+    good = _report(used, other, *masks, exact=desktop_only)
+    if first != second:
         kept = Path(tempfile.mkdtemp(prefix="proofreader-outline-masks-"))
         (kept / "desktop.txt").write_text(first, encoding="ascii")
         (kept / "other.txt").write_text(second, encoding="ascii")
-        print(f"These need a closer look. The masks, one line per photo, are in {kept}")
-    return 0 if same else 1
+        print(f"The masks, one line per photo, are in {kept}")
+    return 0 if good else 1
 
 
 # Choosing photos
@@ -249,7 +256,11 @@ def _run_here(program: Path, work: Path) -> tuple[str, str]:
 
 def _run_on_phone(adb: str, program: Path, work: Path) -> tuple[str, str]:
     folder = f"/data/local/tmp/proofreader-outline-{secrets.token_hex(4)}"
-    _run(adb, "shell", f"mkdir {folder}")
+    try:
+        _run(adb, "shell", f"mkdir {folder}")
+    except KeyboardInterrupt:  # it may have been made already
+        _remove_from_phone(adb, folder)
+        raise
     try:
         _run(adb, "push", program, work / "photos.rgb", work / "points.txt", f"{folder}/")
         times = _output(
@@ -257,11 +268,20 @@ def _run_on_phone(adb: str, program: Path, work: Path) -> tuple[str, str]:
         ).strip()
         _run(adb, "pull", f"{folder}/masks.txt", work / "phone.txt")
     finally:
-        try:
-            _run(adb, "shell", f"rm -r {folder}")
-        except subprocess.CalledProcessError:
-            print(f"Could not remove {folder} from the phone. Later: adb shell rm -r {folder}")
+        _remove_from_phone(adb, folder)
     return (work / "phone.txt").read_text(encoding="ascii"), times
+
+
+def _remove_from_phone(adb: str, folder: str) -> None:
+    removed = False
+    try:
+        _run(adb, "shell", f"rm -r {folder}")
+        removed = True
+    except subprocess.CalledProcessError:
+        pass  # keep the error that led here, if any
+    finally:
+        if not removed:
+            print(f"{folder} may still be on the phone. Later: adb shell rm -r {folder}")
 
 
 def _ready_adb() -> str:
@@ -331,10 +351,19 @@ def differences(a: Mask, b: Mask) -> tuple[int, int]:
 
 
 def _report(
-    photos: list[Photo], other: str, first: list[Mask | None], second: list[Mask | None]
+    photos: list[Photo],
+    other: str,
+    first: list[Mask | None],
+    second: list[Mask | None],
+    *,
+    exact: bool,
 ) -> bool:
-    """Print how the masks compare. Returns whether they differ at most at their edges."""
-    one_sided, beyond_edge, edge_counts = [], [], []
+    """Print how the masks compare. Returns whether they agree.
+
+    They may differ in a few edge pixels, unless ``exact``. Without any photo that has a mask on
+    both sides, nothing was compared, so that doesn't count as agreeing.
+    """
+    one_sided, too_different, edge_counts = [], [], []
     neither = 0
     for number, (photo, a, b) in enumerate(zip(photos, first, second, strict=True), 1):
         label = f"  {photo.name} (line {number})"
@@ -344,15 +373,28 @@ def _report(
             one_sided.append(f"{label}: only {other if a is None else 'Desktop'}")
         else:
             edge, beyond = differences(a, b)
-            if beyond:
-                beyond_edge.append(f"{label}: {beyond} pixels, and {edge} at the edge")
+            outline = int((a & _at_edge(a)).sum())
+            if beyond or edge > MAX_EDGE_SHARE * outline:
+                too_different.append(
+                    f"{label}: {edge} pixels at the edge (outline: {outline}), {beyond} elsewhere"
+                )
             else:
                 edge_counts.append(edge)
     print(f"No mask on either side: {neither}")
     print("\n".join([f"Only one side gives a mask: {len(one_sided)}", *one_sided]))
-    print("\n".join([f"Masks differ by more than their edges: {len(beyond_edge)}", *beyond_edge]))
+    heading = f"Masks differ by more than a few edge pixels: {len(too_different)}"
+    print("\n".join([heading, *too_different]))
     print(
         f"The other {len(edge_counts)}: {sum(edge_counts)} differing edge pixels, "
         f"in {sum(e > 0 for e in edge_counts)} photos, at most {max(edge_counts, default=0)} in one"
     )
-    return not one_sided and not beyond_edge
+    if neither == len(photos):
+        print("No photo gave a mask, so nothing was compared.")
+        return False
+    if one_sided or too_different:
+        print("These photos need a closer look.")
+        return False
+    if exact and any(edge_counts):
+        print("Two runs on the same computer must be equal, so something is wrong.")
+        return False
+    return True

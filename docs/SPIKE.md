@@ -272,11 +272,15 @@ The starting points are the recorded taps. For recordings without one they come 
 fractions of the photo. It has 36 points for the photos of 2026-12-24, chosen by eye; add lines for
 other recordings.
 
-It counts photos where only one side gives a mask, photos where the masks differ by more than their
-edges, and differing edge pixels in the others. An edge pixel has both dough and background among
-the 3×3 pixels around it, in both masks. A few of those are possible, because `exp`, `ln`, `cbrt` and
-`powf` come from each system's own maths library. The first two need a closer look, so the command
-then keeps the masks and says where.
+It counts photos where only one side gives a mask, photos where the masks differ by more than a few
+edge pixels, and differing edge pixels in the others. An edge pixel has both dough and background
+among the 3×3 pixels around it, in both masks. A few of those are possible, because `exp`, `ln`,
+`cbrt` and `powf` come from each system's own maths library. More than 10 % of the outline's length
+is too many: rounding flips single pixels, while an outline that moved or grew by one pixel differs
+along much of it.
+
+The command fails (exit code 1) if there are photos of the first two kinds, which need a closer look,
+or if no photo gave a mask. If any pixel differs, it keeps the masks and says where.
 
 This times the algorithm alone. The time inside the app can differ, because Android may run its
 background threads on slower cores.
