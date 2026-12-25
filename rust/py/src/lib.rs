@@ -371,6 +371,7 @@ fn estimate_rise(
 }
 
 /// Rescales `(fx, fy, cx, cy)` from image size `from_size` to `to_size` (each `(width, height)`).
+/// For depth images, start from the camera texture's, not the CPU image's.
 #[pyfunction]
 fn scale_intrinsics(
     intrinsics: (f32, f32, f32, f32),

@@ -37,7 +37,10 @@ def scale_intrinsics(
     from_size: tuple[int, int],
     to_size: tuple[int, int],
 ) -> tuple[float, float, float, float]:
-    """Rescale (fx, fy, cx, cy) from one image size (width, height) to another (uniform scale, centre crop)."""
+    """Rescale (fx, fy, cx, cy) from one image size (width, height) to another (uniform scale, centre crop).
+
+    For depth images, start from the camera texture's, not the CPU image's.
+    """
 
 def dough_mask(rgb: Buffer, width: int, seed: tuple[float, float]) -> tuple[int, int, bytes] | None:
     """Find the dough in a packed uint8 RGB photo from a point on it (fractions of width, height).
@@ -65,8 +68,8 @@ class DoughVolume:
     def half_volumes_m3(self) -> tuple[float, float]:
         """From only the first and only the second half of the sweep (0 if not enough).
 
-        Each is measured on its own, apart from the photos. Agreement doesn't prove the volume
-        right: both can be wrong in the same way.
+        Each is measured on its own, apart from the photos and the starting point. Agreement
+        doesn't prove the volume right: both can be wrong in the same way.
         """
     @property
     def footprint_m2(self) -> float: ...

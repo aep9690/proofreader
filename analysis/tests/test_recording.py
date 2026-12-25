@@ -18,6 +18,9 @@ from proofreader_analysis.recording import (
 
 W, H = 8, 6
 
+# fx, fy, cx, cy, width, height
+type _Camera = tuple[float, float, float, float, int, int]
+
 
 def write_recording(  # noqa: PLR0913
     root: Path,
@@ -28,10 +31,15 @@ def write_recording(  # noqa: PLR0913
     version: int = 6,
     pressure: str = "1013.25",
     dough: str = "0.1,0.2,0.3",
+    size: tuple[int, int] = (W, H),
+    image: _Camera = (40, 40, 7.5, 5.5, 16, 12),
+    texture: _Camera = (60, 60, 11.5, 8.5, 24, 18),
 ) -> Path:
-    """Camera at (0, 0, 1) looking down -z, identity rotation; intrinsics for a 2x image."""
+    """Camera at (0, 0, 1) looking down -z, identity rotation, f = 20 depth pixels by default."""
+    w, h = size
+    image_k, texture_k = (",".join(map(str, k)) for k in (image, texture))
     root.mkdir()
-    meta: dict[str, object] = {"format_version": version, "depth_width": W, "depth_height": H}
+    meta: dict[str, object] = {"format_version": version, "depth_width": w, "depth_height": h}
     if version >= 2:
         if version >= 4:
             meta |= {"scan_type": "start_of_rise", "dough_weight_g": 1080.0, "dough_temp_c": None}
@@ -39,23 +47,23 @@ def write_recording(  # noqa: PLR0913
     (root / "meta.json").write_text(json.dumps(meta))
     if version == 1:
         rows = [",".join(FRAME_COLUMNS_V1)]
-        rows += [f"{i},{i * 33},{i * 33},0,0,1,0,0,0,1,40,40,7,5,16,12" for i in range(n)]
+        rows += [f"{i},{i * 33},{i * 33},0,0,1,0,0,0,1,{image_k}" for i in range(n)]
     else:
         columns = {2: FRAME_COLUMNS_V2, 3: FRAME_COLUMNS_V3}.get(version, FRAME_COLUMNS)
         tail = {2: "", 3: f",{pressure}"}.get(version, f",{pressure},{dough}")
         rows = [",".join(columns)]
         rows += [
-            f"{i},{i * 33},{i * 33},{i * 33},0,0,1,0,0,0,1,40,40,7,5,16,12,"
-            f"20,20,3.5,2.5,8,6,{int(i == 0)}{tail}"
+            f"{i},{i * 33},{i * 33},{i * 33},0,0,1,0,0,0,1,{image_k},"
+            f"{texture_k},{int(i == 0)}{tail}"
             for i in range(n)
         ]
     (root / "frames.csv").write_text("\n".join(rows) + "\n")
-    depth = np.full((n, H, W), depth_mm, dtype="<u2")
+    depth = np.full((n, h, w), depth_mm, dtype="<u2")
     depth[:, 0, 0] = 0  # one missing pixel per frame
     (root / "depth.u16").write_bytes(depth.tobytes() + b"\0" * extra_bytes)
-    (root / "confidence.u8").write_bytes(np.full((n, H, W), 255, np.uint8).tobytes())
+    (root / "confidence.u8").write_bytes(np.full((n, h, w), 255, np.uint8).tobytes())
     if version >= 2:
-        (root / "depth_smooth.u16").write_bytes(np.full((n, H, W), depth_mm, "<u2").tobytes())
+        (root / "depth_smooth.u16").write_bytes(np.full((n, h, w), depth_mm, "<u2").tobytes())
         (root / "snap-000000.jpg").write_bytes(b"\xff\xd8\xff\xd9")
     return root
 
@@ -70,13 +78,35 @@ def test_load_and_backproject(tmp_path: Path) -> None:
     np.testing.assert_allclose(pts[:, 2], 0.5, atol=1e-6)
 
 
-def test_backprojection_uses_texture_intrinsics(tmp_path: Path) -> None:
-    root = write_recording(tmp_path / "rec", 1)
-    expected = frame_points(load_recording(root), 0)
-    # A 16:9 CPU image cropped from the 4:3 sensor, while the texture and depth stay 4:3.
-    csv = root / "frames.csv"
-    csv.write_text(csv.read_text().replace(",40,40,7,5,16,12,", ",80,80,15.5,8.5,32,18,"))
-    np.testing.assert_allclose(frame_points(load_recording(root), 0), expected, atol=1e-6)
+@pytest.mark.parametrize(
+    ("size", "image", "texture", "depth_k"),
+    [
+        # A 16:9 CPU image cropped from the 4:3 sensor, while the texture and depth stay 4:3.
+        ((8, 6), (80, 80, 15.5, 8.5, 32, 18), (60, 60, 11.5, 8.5, 24, 18), (20, 20, 3.5, 2.5)),
+        # The app's setup, with an off-centre lens; 1/8 scale.
+        (
+            (160, 90),
+            (920, 928, 643.5, 367.5, 1280, 720),
+            (920, 928, 643.5, 367.5, 1280, 720),
+            (115, 116, 80, 45.5),
+        ),
+    ],
+)
+def test_backprojection_scales_texture_intrinsics(
+    tmp_path: Path,
+    size: tuple[int, int],
+    image: _Camera,
+    texture: _Camera,
+    depth_k: tuple[float, float, float, float],
+) -> None:
+    rec = load_recording(
+        write_recording(tmp_path / "rec", 1, size=size, image=image, texture=texture)
+    )
+    fx, fy, cx, cy = depth_k
+    v, u = np.divmod(np.arange(1, size[0] * size[1]), size[0])  # pixel 0 has no depth
+    z = 0.5
+    expected = np.column_stack([(u - cx) * z / fx, -(v - cy) * z / fy, np.full(len(u), 1 - z)])
+    np.testing.assert_allclose(frame_points(rec, 0), expected, atol=1e-6)
 
 
 def test_version_2_extras(tmp_path: Path) -> None:
@@ -120,6 +150,7 @@ def test_loads_version_3(tmp_path: Path) -> None:
     (root / "depth_smooth.u16").unlink()  # not written since app 0.1.30
     rec = load_recording(root)
     assert len(rec) == 2
+    assert rec.smooth_mm is None
     assert rec.scan_type is None
     assert rec.dough_points() is None
 

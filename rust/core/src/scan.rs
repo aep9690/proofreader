@@ -1,13 +1,14 @@
 //! Measures the dough in one sweep: separates it from the counter, the bowl and the kitchen,
 //! then adds up its height above the counter.
 //!
-//! 1. Fit a near-level plane to the counter (RANSAC) and drop everything close to it or below.
-//! 2. Raise or lower each depth image to match the others (see `align`), then fit the counter
-//!    again.
-//! 3. Keep points that fall inside the dough's outline in most photos that show them. A few bad
+//! 1. Fit a near-level plane to the counter (RANSAC).
+//! 2. Raise or lower each depth image to match the others (see `align`). This needs the counter's
+//!    points too.
+//! 3. Fit the counter again, and drop everything close to it or below.
+//! 4. Keep points that fall inside the dough's outline in most photos that show them. A few bad
 //!    outlines don't matter.
-//! 4. Keep only the connected cluster of points at the dough.
-//! 5. Take the median height in each 5 mm square and add up the squares.
+//! 5. Keep only the connected cluster of points at the dough.
+//! 6. Take the median height in each 5 mm square and add up the squares.
 //!
 //! The gap under the dough's rounded sides, and the thickness of a bowl's base, count as dough.
 
@@ -73,8 +74,8 @@ pub struct DoughVolume {
     pub volume_m3: f64,
     /// The volume from only the first and only the second half of the sweep; 0 if a half
     /// doesn't show enough. Each half is measured on its own, with its own counter plane; only
-    /// the photos are shared. A large difference means a poor scan, but a small one doesn't
-    /// prove the volume right: both halves can be wrong in the same way.
+    /// the photos and the starting point are shared. A large difference means a poor scan, but a
+    /// small one doesn't prove the volume right: both halves can be wrong in the same way.
     pub half_volumes_m3: [f64; 2],
     /// Counter area under the dough, m².
     pub footprint_m2: f64,
@@ -529,6 +530,7 @@ mod tests {
     use super::*;
     use crate::{Intrinsics, Pose, look_at_point};
     use approx::assert_relative_eq;
+    use std::sync::LazyLock;
 
     const W: usize = 160;
     const H: usize = 90;
@@ -568,7 +570,7 @@ mod tests {
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss
     )]
-    fn render(cam: &Camera, with_dough: bool) -> (Vec<u16>, Vec<u8>) {
+    fn render(cam: &Camera) -> (Vec<u16>, Vec<u8>) {
         let (mut depth, mut rgb) = (Vec::new(), Vec::new());
         let o = cam.pose.translation;
         for i in 0..W * H {
@@ -591,7 +593,7 @@ mod tests {
             let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
             let (qa, qb, qc) = (dot(a, a), dot(a, b), dot(b, b) - 1.0);
             let disc = qb * qb - qa * qc;
-            if with_dough && disc > 0.0 {
+            if disc > 0.0 {
                 let hit = (-qb - disc.sqrt()) / qa;
                 if hit > 0.0 && hit < t {
                     t = hit;
@@ -609,22 +611,39 @@ mod tests {
         (depth, rgb)
     }
 
-    #[allow(clippy::cast_precision_loss)]
-    fn sweep(with_dough: bool) -> DoughScan {
-        let cameras: Vec<Camera> = (0..16).map(|i| camera(i as f32 * 0.39)).collect();
+    /// Rendering takes seconds in a debug build, so the tests share one sweep.
+    static SWEEP: LazyLock<DoughScan> = LazyLock::new(|| {
+        let cameras: Vec<Camera> = (0..16_u8).map(|i| camera(f32::from(i) * 0.39)).collect();
         let poses: Vec<Pose> = cameras.iter().map(|c| c.pose).collect();
         let mut scan = DoughScan::new(look_at_point(&poses).unwrap());
         for c in &cameras {
-            let (depth, rgb) = render(c, with_dough);
+            let (depth, rgb) = render(c);
             scan.add_depth(&depth, &vec![255; W * H], W, c).unwrap();
             scan.add_photo(&rgb, W, c).unwrap();
+        }
+        scan
+    });
+
+    /// All photos of the sweep, but only some of its depth images, each raised by `drift(image)`.
+    #[allow(clippy::cast_precision_loss)]
+    fn drifting(images: Range<usize>, drift: impl Fn(f32) -> f32) -> DoughScan {
+        let mut scan = SWEEP.clone();
+        scan.points.clear();
+        scan.ends.clear();
+        for i in images {
+            let start = if i == 0 { 0 } else { SWEEP.ends[i - 1] };
+            let up = drift(i as f32);
+            let image = &SWEEP.points[start..SWEEP.ends[i]];
+            scan.points
+                .extend(image.iter().map(|&[x, y, z]| [x, y + up, z]));
+            scan.ends.push(scan.points.len());
         }
         scan
     }
 
     #[test]
     fn measures_half_an_ellipsoid_beside_clutter() {
-        let v = sweep(true).measure().unwrap();
+        let v = SWEEP.measure().unwrap();
         let truth = f64::from(2.0 / 3.0 * std::f32::consts::PI * R * R * TOP);
         assert_relative_eq!(v.volume_m3, truth, max_relative = 0.06);
         assert_relative_eq!(v.height_m, f64::from(TOP), epsilon = 0.004);
@@ -637,7 +656,7 @@ mod tests {
 
     #[test]
     fn halves_are_the_first_and_second_part_of_the_sweep() {
-        let mut scan = sweep(true);
+        let mut scan = SWEEP.clone();
         let first = scan.ends[7];
         scan.points.truncate(first);
         for end in &mut scan.ends[8..] {
@@ -648,8 +667,36 @@ mod tests {
     }
 
     #[test]
+    fn each_half_is_measured_like_a_scan_of_its_own() {
+        let part = |images| drifting(images, |i| 0.004 * (0.4 * i).sin()).measure();
+        let halves = [0..8, 8..16].map(|images| part(images).unwrap().volume_m3);
+        assert_eq!(part(0..16).unwrap().half_volumes_m3, halves);
+    }
+
+    #[test]
+    fn a_drift_in_height_is_removed() {
+        let height = |drift: fn(f32) -> f32| {
+            let scan = drifting(0..16, drift);
+            scan.measure().unwrap().height_m
+        };
+        let steady = height(|_| 0.0);
+        let drifting = height(|i| 0.004 * (0.4 * i).sin());
+        assert_relative_eq!(drifting, steady, epsilon = 0.001);
+    }
+
+    #[test]
+    fn the_counter_is_fitted_again_after_lining_up() {
+        let height = |raised: f32| {
+            // These images look from one side, so they tilt the first fit.
+            let scan = drifting(0..16, |i| if i < 5.0 { raised } else { 0.0 });
+            scan.measure().unwrap().height_m
+        };
+        assert_relative_eq!(height(0.01), height(0.0), epsilon = 0.001);
+    }
+
+    #[test]
     fn a_tilted_counter_gives_the_same_volume() {
-        let level = sweep(true);
+        let level = SWEEP.clone();
         let mut tilted = level.clone();
         let (sin, cos) = 14_f32.to_radians().sin_cos();
         let turn = |[x, y, z]: [f32; 3]| [cos * x - sin * y, sin * x + cos * y, z];
@@ -751,14 +798,14 @@ mod tests {
         let empty = DoughScan::new([0.0; 3]);
         assert_eq!(empty.measure(), Err(CoreError::NoCounter));
         // Without photos nothing is recognised as dough.
-        let mut scan = sweep(true);
+        let mut scan = SWEEP.clone();
         scan.photos.clear();
         assert_eq!(scan.measure(), Err(CoreError::NoDough));
     }
 
     #[test]
     fn a_floating_dough_is_an_error() {
-        let mut scan = sweep(true);
+        let mut scan = SWEEP.clone();
         // Lift everything but the counter, as if it stood on an unseen box.
         for p in scan.points.iter_mut().filter(|p| p[1] > COUNTER_Y + 0.002) {
             p[1] += 0.08;
@@ -777,7 +824,7 @@ mod tests {
         let c = camera(0.0);
         assert!(scan.add_depth(&[], &[], 0, &c).is_err());
         assert!(scan.add_depth(&[1, 2, 3], &[1, 2, 3], 2, &c).is_err());
-        assert!(sweep(true).add_photo(&[0; 30], 5, &c).is_err());
+        assert!(SWEEP.clone().add_photo(&[0; 30], 5, &c).is_err());
     }
 
     #[test]
