@@ -199,6 +199,24 @@ def test_rejects_unknown_format(tmp_path: Path) -> None:
         load_recording(root)
 
 
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("[]", "not a JSON object"),
+        ("null", "not a JSON object"),
+        ("[1]", "not a JSON object"),
+        ("{}", "no format version"),
+        ('{"format_version": 6}', "no usable depth image size"),
+        ('{"format_version": 6, "depth_width": 0, "depth_height": 90}', "size: 0 x 90"),
+    ],
+)
+def test_rejects_unusable_metadata(tmp_path: Path, text: str, reason: str) -> None:
+    root = write_recording(tmp_path / "rec", 1)
+    (root / "meta.json").write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=reason):
+        load_recording(root)
+
+
 def test_ply_cli(tmp_path: Path) -> None:
     root = write_recording(tmp_path / "rec", 4)
     out = tmp_path / "cloud.ply"

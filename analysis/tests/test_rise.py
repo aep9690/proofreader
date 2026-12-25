@@ -248,7 +248,7 @@ def test_skips_a_recording_with_damaged_metadata(
     options = (str(empty),)
     assert run(tmp_path, monkeypatch, [1.0, 1.2], *options, depth_width=None) == 0
     out = capsys.readouterr().out
-    assert "empty: skipped: meta.json has no format version" in out
+    assert "empty: skipped: the metadata is not a JSON object" in out
     assert "scan1: skipped: meta.json has no usable depth image size" in out
 
 

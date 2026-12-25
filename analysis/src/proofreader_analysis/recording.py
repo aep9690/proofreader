@@ -152,6 +152,9 @@ def load_recording(path: str | Path) -> Recording:
     """
     root = Path(path).expanduser()
     meta = _load_meta(root)
+    if not isinstance(meta, dict):
+        msg = "the metadata is not a JSON object"
+        raise ValueError(msg)
     version = meta.get("format_version")
     if version not in _COLUMNS:
         msg = (
@@ -197,15 +200,15 @@ def load_recording(path: str | Path) -> Recording:
     )
 
 
-def _load_meta(root: Path) -> dict[str, Any]:
+def _load_meta(root: Path) -> Any:  # noqa: ANN401 - whatever the JSON holds
     """Read ``meta.json``, or ``meta-start.json`` if the app never finished the former."""
     try:
-        return dict(json.loads((root / "meta.json").read_text(encoding="utf-8")))
+        return json.loads((root / "meta.json").read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         start = root / "meta-start.json"
         if not start.exists():
             raise
-        return dict(json.loads(start.read_text(encoding="utf-8")))
+        return json.loads(start.read_text(encoding="utf-8"))
 
 
 def _float_column(frames: npt.NDArray[np.void], name: str) -> npt.NDArray[np.void]:
