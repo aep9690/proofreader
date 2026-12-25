@@ -195,8 +195,26 @@ def test_warns_if_the_volume_does_not_fit_the_weight(
     # The option is only for recordings without a weight.
     assert "too small for 5000 g" in output("start_of_rise", None, "--weight", "5000")
     assert output("start_of_rise", right, "--weight", "5000") == fits
-    assert "not a number: 'heavy'" in output("start_of_rise", "heavy")
-    assert "can't check the weight" in output("start_of_rise", -5)
+    for bad in ("heavy", -5, 1.09, 10**400, float("nan")):
+        out = output("start_of_rise", bad)
+        assert f"dough_weight_g must be 50 to 20000 grams, got {bad!r:.20}\n" in out
+        assert "warning" not in out
+        assert "too small for 5000 g" in output("start_of_rise", bad, "--weight", "5000")
+
+
+@pytest.mark.parametrize("scan_type", ["empty_bowl", "other"])
+def test_does_not_weigh_scans_that_may_not_be_of_the_dough(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], scan_type: str
+) -> None:
+    bowl = ["--bowl", str(write_bowl(tmp_path / "bowl.toml"))]
+    root = write_sweep(tmp_path / "rec", draw=in_bowl)
+    for grams in (None, 5000, "heavy"):
+        rec = with_details(root, "20:00", scan_type, grams)
+        assert volume_main([rec, *bowl, "--weight", "5000"]) == 0
+        out = capsys.readouterr().out
+        assert "in the bowl: " in out
+        assert "weight" not in out
+        assert "warning" not in out
 
 
 def test_later_scans_use_the_weight_of_the_first(

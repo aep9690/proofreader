@@ -266,6 +266,12 @@ fn weight_warns_about_a_wrong_counter() {
             ("right counter", 0.0, 0.0, true),
             ("right counter, 10 % risen before", 0.0, 0.1, true),
             ("right counter, 20 % risen before", 0.0, 0.2, true),
+            (
+                "right counter, second rise",
+                0.0,
+                1060.0 / 860.0 - 1.0,
+                true,
+            ),
             ("counter 2 cm too high", -0.02, 0.0, true),
             ("counter 2 cm too low", 0.02, 0.0, true),
             ("counter 2 cm too high, 50 % risen", -0.02, 0.5, true),
@@ -287,7 +293,7 @@ fn weight_warns_about_a_wrong_counter() {
             "tight ball" => balls(SPHERE),
             _ => at_wall(bowl),
         };
-        let [right, _, _, too_high, _, _, no_file, _] = report(what, &dough);
+        let [right, _, _, _, too_high, _, _, no_file, _] = report(what, &dough);
         assert!(right.small + right.large < 6.0, "{what}: false warnings");
         assert!(too_high.small >= high, "{what}: missed");
         assert!(no_file.small < 1.0 && no_file.large == 0.0, "{what}");

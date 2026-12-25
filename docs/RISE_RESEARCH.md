@@ -72,13 +72,13 @@ slows, so it may be too fast for very warm dough.
 
 ## Density of fresh dough
 
-**1.06 kg/L for dough just mixed or shaped, 8 in 10 doughs from 0.96 to 1.17.** This is a judgement
+**1.06 kg/L for dough just mixed, before its first rise; 8 in 10 doughs from 0.96 to 1.17.** This is a judgement
 from the numbers below, not a measurement of the owner's dough. It is a gas-free density of 1.25 with
-15 % gas (8 to 25 %).
+15 % gas (6 to 23 %).
 
 | Study | Dough | Density, kg/L | Gas |
 |---|---|---|---|
-| [Campbell 1993][campbell], own dough | Lean, mixed at normal pressure | 1.18 | 7–8 % |
+| [Campbell 1993][campbell], own dough | Lean, 61 % water, mixed at normal pressure | 1.18 frozen and thawed; about 1.145 unfrozen, which it says is "about 3% smaller"; gas-free 1.266–1.276, frozen and thawed | 7 % |
 | Same, from Chamberlain 1970 | Three flours, about 53–60 % water, three mixing speeds | 1.16–1.19; gas-free 1.25–1.28 | 6–9 % |
 | [Elmehdi 2004][elmehdi] | Lean, 63 % water, no yeast | 1.18 from its fitted line; gas-free 1.285 | 8 % |
 | Baker & Mize 1941, as quoted there | No yeast | 1.15; mixed under vacuum 1.25 | 8 % |
@@ -91,8 +91,8 @@ from the numbers below, not a measurement of the owner's dough. It is a gas-free
   after a rest and rolling out, 31 % after a whole first rise and shaping. So this value suits a first rise scanned soon
   after mixing. Before a second rise the dough is less dense than this says.
 - **Water matters little.** From the ingredients' densities (flour 1.45, water 1.00, salt 2.17, as in
-  Campbell), gas-free dough is 1.24 with 60 % water and 1.21 with 80 %. Measured values are 2–4 %
-  higher, because flour takes up water.
+  Campbell), gas-free dough is 1.24 with 60 % water and 1.21 with 80 %. Measured values are 1–4 %
+  higher. Part of that may be flour taking up water, and in Campbell's own dough part is the freezing.
 - **Butter, sugar, egg and milk** nearly cancel out: butter is lighter than dough and sugar heavier. The
   same sum gives 1.25 for a cinnamon roll dough (per 100 flour: 45 milk, 12 egg, 12 butter, 12 sugar) and
   1.23 with 25 butter and 20 sugar. For these four ingredients I used usual densities, not a source.
@@ -155,7 +155,7 @@ To print the numbers again, in `rust/`:
 - In full: Dalvi (in Portuguese) and the student experiment.
 - The passages quoted: King Arthur Baking.
 - Only the parts on the model: Martin.
-- Dough density, in full: Campbell 1993. Only the parts on density or gas: Elmehdi, Raad, the Kansas
+- Dough density, in full: Campbell 1993 (all 5 pages). Only the parts on density or gas: Elmehdi, Raad, the Kansas
   State thesis. Abstract only: Trinh. Search excerpt only: Mehta.
 - Abstract only: Gally, Itoh, Slaa, Vucurovic. Search excerpt only: Gélinas (its abstract), Cargill.
   Romano 2007 was not read at all.

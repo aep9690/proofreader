@@ -3,8 +3,9 @@
 use crate::CoreError;
 use crate::bowl::BowlVolume;
 
-/// Density of dough that has just been mixed or shaped, kg/m³, and its spread as a factor: 8 in 10
-/// doughs from 960 to 1170. Mostly from how much gas is already in it (`docs/RISE_RESEARCH.md`).
+/// Density of dough that has just been mixed, before its first rise, kg/m³, and its spread as a
+/// factor: 8 in 10 doughs from 960 to 1170, mostly because of the gas already in it. Before a second
+/// rise it is less, about 860 (`docs/RISE_RESEARCH.md`).
 const DENSITY: f64 = 1060.0;
 const DENSITY_SPREAD: f64 = 0.08;
 /// Error of one scan, and of the volume taken off for the bowl and the air under the dough.

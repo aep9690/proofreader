@@ -30,6 +30,13 @@ if TYPE_CHECKING:
     from proofreader_analysis.recording import Recording
 
 
+_NOT_THE_DOUGH = {"empty_bowl", "other"}
+"""Scan types left out of a rise. *Other* is also used for test objects and half scans."""
+
+_GRAMS = (50, 20_000)
+"""Weights the app accepts."""
+
+
 def ply_main(argv: list[str] | None = None) -> int:
     """Entry point for ``proofreader-ply``."""
     parser = argparse.ArgumentParser(
@@ -215,7 +222,7 @@ def _measure_bake(
     ranges: list[tuple[float, float]] = []
     for rec in recs:
         name = rec.path.name
-        if rec.scan_type in {"empty_bowl", "other"}:
+        if rec.scan_type in _NOT_THE_DOUGH:
             where = "" if bowl is None else ", so not taken to be dough in the bowl"
             print(f"{name}: skipped: type {rec.scan_type}{where}")
             continue
@@ -258,16 +265,25 @@ def _add_weight_option(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--weight",
         type=_grams,
-        help="the dough's weight in grams, for recordings that don't have it",
+        help="the dough's weight in grams, for recordings that don't have it; "
+        "not used for scan types empty bowl and other",
     )
 
 
 def _weight(rec: Recording, otherwise: float | None) -> float | None:
+    """Return the dough's weight; None if there is none, or the scan may not be of the dough."""
+    if rec.scan_type in _NOT_THE_DOUGH:
+        return None
     grams = rec.meta.get("dough_weight_g")
-    if isinstance(grams, int | float) and not isinstance(grams, bool):
+    if grams is None:
+        return otherwise
+    low, high = _GRAMS
+    if isinstance(grams, int | float) and low <= grams <= high:
         return float(grams)
-    if grams is not None:
-        print(f"  ignoring the weight: dough_weight_g is not a number: {grams!r}")
+    print(
+        f"  ignoring the recording's weight: dough_weight_g must be {low} to {high} grams, "
+        f"got {grams!r:.20}"
+    )
     return otherwise
 
 
@@ -280,7 +296,7 @@ def _print_weight(
     expected: bool = False,
 ) -> None:
     """Warn if the volume doesn't fit the dough's weight; if ``expected``, say what would."""
-    if grams is None or rec.scan_type == "empty_bowl":
+    if grams is None:
         return
     fresh = rec.scan_type == "start_of_rise"
     try:
@@ -291,12 +307,15 @@ def _print_weight(
     if expected:
         print(f"  by weight: {grams:.0f} g of fresh dough is about {check.fresh_m3 * 1000:.2f} L")
     wrong = "weight" if inside is None else "weight or the bowl file"
-    causes = f"the counter may be at the wrong height, or the {wrong} wrong"
+    causes = f"the counter may be at the wrong height, or the {wrong} is wrong"
     if check.too_small:
-        print(f"  warning: too small for {grams:.0f} g of dough: {causes}")
+        print(
+            f"  warning: too small for {grams:.0f} g of dough: the scan may have missed part of it "
+            f"(scan again), {causes}"
+        )
     if check.too_large:
         print(
-            f"  warning: too large for {grams:.0f} g of fresh dough: it had already risen, or "
+            f"  warning: too large for {grams:.0f} g of fresh dough: it may have risen already, "
             f"{causes}"
         )
 
@@ -346,8 +365,9 @@ def _grams(text: str) -> float:
         grams = float(text)
     except ValueError:
         grams = math.nan
-    if not 50 <= grams <= 20_000:  # as in the app
-        msg = f"must be 50 to 20000 grams, got {text}"
+    low, high = _GRAMS
+    if not low <= grams <= high:
+        msg = f"must be {low} to {high} grams, got {text}"
         raise argparse.ArgumentTypeError(msg)
     return grams
 
